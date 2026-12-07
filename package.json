@@ -16,11 +16,11 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Zipleed/cold-email-lint-mcp.git"
+    "url": "git+https://github.com/ooBort88/cold-email-lint-mcp.git"
   },
-  "homepage": "https://github.com/Zipleed/cold-email-lint-mcp#readme",
+  "homepage": "https://github.com/ooBort88/cold-email-lint-mcp#readme",
   "bugs": {
-    "url": "https://github.com/Zipleed/cold-email-lint-mcp/issues"
+    "url": "https://github.com/ooBort88/cold-email-lint-mcp/issues"
   },
   "author": "Zipleed <https://zipleed.com>",
   "scripts": {
