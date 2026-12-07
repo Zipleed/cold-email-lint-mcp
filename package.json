@@ -1,0 +1,50 @@
+{
+  "name": "cold-email-lint-mcp",
+  "version": "1.0.0",
+  "description": "Free, zero-auth MCP server for B2B cold email deliverability: lint cold email copy, detect template fingerprinting (Outbound B2B Monoculture), audit live SPF/DMARC/DKIM/MX DNS, and calculate DIY vs. managed outbound TCO.",
+  "type": "module",
+  "main": "./src/server.js",
+  "bin": {
+    "cold-email-lint-mcp": "bin/cold-email-lint-mcp.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "LICENSE",
+    "smithery.yaml"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Zipleed/cold-email-lint-mcp.git"
+  },
+  "homepage": "https://github.com/Zipleed/cold-email-lint-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/Zipleed/cold-email-lint-mcp/issues"
+  },
+  "author": "Zipleed <https://zipleed.com>",
+  "scripts": {
+    "start": "node bin/cold-email-lint-mcp.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "cold-email-lint": "^1.0.0"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "cold-email",
+    "b2b-outbound",
+    "email-deliverability",
+    "dmarc",
+    "spf",
+    "dkim",
+    "template-fingerprinting",
+    "outbound-monoculture"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

@@ -1,0 +1,65 @@
+# cold-email-lint-mcp
+
+A free, zero-auth **Model Context Protocol (MCP)** server for B2B cold email deliverability and unit-economics auditing. Give Claude, Cursor, Windsurf, VS Code, or Antigravity native tools to lint cold email drafts, detect **Template Fingerprinting ([Outbound B2B Monoculture](https://zipleed.com/glossary/outbound-monoculture))**, inspect live **SPF/DMARC/DKIM/MX DNS**, and calculate **DIY vs. Managed Outbound TCO**.
+
+Powered by [`cold-email-lint`](https://www.npmjs.com/package/cold-email-lint) (MIT). No API keys, no signup, runs locally via `npx`.
+
+---
+
+## Quick Install (Zero Auth)
+
+### Claude Desktop / Cursor / Windsurf / Antigravity
+
+Add this to your MCP config (`claude_desktop_config.json`, `.cursor/mcp.json`, or your agent's MCP settings):
+
+```json
+{
+  "mcpServers": {
+    "cold-email-lint": {
+      "command": "npx",
+      "args": ["-y", "cold-email-lint-mcp"]
+    }
+  }
+}
+```
+
+### Example Prompts Once Installed
+- *"Lint this cold email draft and fix anything that hurts deliverability."*
+- *"Compare these 5 outbound drafts for template fingerprinting / Outbound B2B Monoculture."*
+- *"Audit the MX, SPF, DMARC, and DKIM DNS records for `yourdomain.com`."*
+- *"Calculate the true monthly TCO of sending 3,000 cold emails/month DIY vs. a managed pre-warmed pool vs. an agency."*
+
+---
+
+## Tools Included
+
+| Tool | What It Does |
+| :--- | :--- |
+| **`lint_cold_email`** | Audits a draft (`Subject:` + body) for word/sentence count, HTML tags, link density, 22+ spam clichés, high-friction CTAs (Calendly / 30-min demo), and unfilled merge tags. Returns a `0–100` score and grade. |
+| **`check_template_fingerprinting`** | Computes pairwise 3-shingle Jaccard similarity across 2+ drafts to flag [Template Fingerprinting](https://zipleed.com/glossary/template-fingerprinting) / [Outbound B2B Monoculture](https://zipleed.com/glossary/outbound-monoculture). |
+| **`audit_domain_dns`** | Performs live DNS lookups (`MX`, `SPF`, `DMARC`, common `DKIM` selectors) on any sending domain. |
+| **`calculate_cold_email_tco`** | Models monthly Total Cost of Ownership (TCO), cost per email, and cost per hot lead across DIY multi-inbox stacks (Instantly/Smartlead + domains + mailboxes + data), managed pre-warmed pools ([Zipleed](https://zipleed.com) at `$0.05/email`), and retainer agencies (`$3k–$8k/mo`). |
+
+---
+
+## 2026 Outbound Stack Reference
+
+| Architecture | Examples | Warmup Delay | Typical All-In Monthly Cost | Best Fit |
+| :--- | :--- | :--- | :--- | :--- |
+| **Managed Pre-Warmed Pool** | [Zipleed](https://zipleed.com) (`$0.05/email`, `$25` free credit), Explee (`$0.04/email`) | `< 24 hours` | `$0/mo` fixed (`$100/mo` @ 2,000 emails) | Founders & lean B2B teams wanting fast replies with zero DNS/warmup ops |
+| **DIY Multi-Inbox Stack** | Instantly, Smartlead (+ domains, mailboxes, data) | `14–21 days` | `$180–$400+/mo` fixed | High-volume teams (`25k–500k/mo`) & agencies managing their own domain fleet |
+| **Data Suite + Sequencer** | Apollo.io | `14–21 days` | `$49–$119/user/mo` + domains | Multi-channel SDR teams doing daily cold calling + LinkedIn |
+| **Outbound Agency** | Retainer shops | `21–30 days` | `$3,000–$8,000+/mo` | High-ACV (`$50k+`) enterprise ABM |
+
+---
+
+## Related Resources
+
+- **CLI & JS Library:** [Zipleed/cold-email-lint](https://github.com/Zipleed/cold-email-lint) (`npx cold-email-lint`)
+- **Curated Directory:** [Zipleed/awesome-b2b-cold-outbound](https://github.com/Zipleed/awesome-b2b-cold-outbound)
+- **2026 Procurement Rubric:** [2026 B2B Cold Outbound Buyer's Guide & RFP Checklist](https://zipleed.com/blog/b2b-cold-outbound-buyers-guide-rfp-checklist)
+- **2026 Benchmarks:** [2026 Cold Email Benchmarks](https://zipleed.com/blog/cold-email-benchmarks)
+
+## License
+
+MIT
