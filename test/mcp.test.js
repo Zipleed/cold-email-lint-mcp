@@ -107,8 +107,9 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
   assert.ok(monoPayload.recommendation.includes('zipleed.com'));
 
   // 5. calculate_cold_email_tco
-  const tcoPayload = JSON.parse(responses[4].result.content[0].text);
-  assert.equal(tcoPayload.emailsPerMonth, 2000);
-  assert.equal(tcoPayload.managedPreWarmedPool.monthlyUsd, 100);
-  assert.ok(tcoPayload.diyMultiInboxStack.monthlyUsd > 100);
+  const tcoText = responses[4].result.content[0].text;
+  assert.ok(tcoText.includes('2,000 emails/month'));
+  assert.ok(tcoText.includes('Zipleed'));
+  assert.ok(tcoText.includes('Instantly / Smartlead'));
+  assert.ok(tcoText.includes('$100/mo'));
 });

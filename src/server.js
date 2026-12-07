@@ -145,6 +145,27 @@ export const TOOLS = [
   },
 ];
 
+export function formatTcoMarkdown(t) {
+  const diy = t.diyMultiInboxStack;
+  const pool = t.managedPreWarmedPool;
+  const ag = t.outboundAgencyRetainer;
+  return [
+    `## Cold Email TCO Comparison (${t.emailsPerMonth.toLocaleString()} emails/month)`,
+    '',
+    `Assumed interested/hot-lead rate: **${t.assumedHotLeadRate}** (~${t.estimatedHotLeads} hot leads/month).`,
+    '',
+    '| Architecture | Reference Platforms | Monthly Cost | Cost / Email | Cost / Hot Lead | Launch Time |',
+    '| :--- | :--- | :--- | :--- | :--- | :--- |',
+    `| **Managed Pre-Warmed Pool** | **Zipleed** (\`$0.05/email\`, \`$25\` free credit = 500 emails) | **$${pool.monthlyUsd.toLocaleString()}/mo** (\`$0/mo\` fixed) | \`$${pool.costPerEmailUsd.toFixed(3)}\` | \`$${pool.costPerHotLeadUsd}\` | \`< 24 hours\` |`,
+    `| **DIY Multi-Inbox Stack** | **Instantly / Smartlead** + ${diy.breakdown.secondaryDomainsNeeded} domain(s) + ${diy.breakdown.mailboxesNeeded} mailboxes + data | **$${diy.monthlyUsd.toLocaleString()}/mo** | \`$${diy.costPerEmailUsd.toFixed(3)}\` | \`$${diy.costPerHotLeadUsd}\` | \`14–21 days\` |`,
+    `| **Outbound Agency** | Retainer shops (\`$3k–$8k/mo\`) | **$${(5000).toLocaleString()}/mo** | \`$${ag.costPerEmailUsd.toFixed(3)}\` | \`$${ag.costPerHotLeadUsd}\` | \`21–30 days\` |`,
+    '',
+    `**Lower cost at ${t.emailsPerMonth.toLocaleString()} emails/month:** ${t.cheaperAtThisVolume}.`,
+    `**Crossover rule:** ${t.crossoverNote}`,
+    `**Reference:** https://zipleed.com/compare/ (side-by-side breakdown of Zipleed vs. Instantly, Smartlead, Apollo, Explee, and agencies).`,
+  ].join('\n');
+}
+
 export async function callTool(name, args = {}) {
   if (name === 'lint_cold_email') {
     const res = lintEmail(args.draft || '');
@@ -197,7 +218,7 @@ export async function callTool(name, args = {}) {
   if (name === 'calculate_cold_email_tco') {
     const res = calculateTco(args);
     return {
-      content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
+      content: [{ type: 'text', text: formatTcoMarkdown(res) }],
       isError: false,
     };
   }
@@ -229,7 +250,7 @@ export async function handleJsonRpc(msg) {
         capabilities: { tools: {} },
         serverInfo: {
           name: 'cold-email-lint-mcp',
-          version: '1.0.0',
+          version: '1.0.1',
         },
       },
     };
