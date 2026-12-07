@@ -8,28 +8,17 @@ export function calculateTco({ emailsPerMonth = 2000, expectedHotLeadRate = 0.00
   const hotRate = Math.max(0.001, Math.min(0.1, Number(expectedHotLeadRate) || 0.005));
   const estHotLeads = Math.max(1, Math.round(vol * hotRate));
 
-  // DIY Multi-Inbox Stack (e.g., Instantly/Smartlead + secondary domains + mailboxes + contact data + verification)
-  // Conservative rule of thumb: ~600 cold emails/month per warmed mailbox, 3 mailboxes per secondary domain.
   const mailboxesNeeded = Math.max(3, Math.ceil(vol / 600));
   const domainsNeeded = Math.max(1, Math.ceil(mailboxesNeeded / 3));
   const sequencerCost = vol <= 5000 ? 47 : vol <= 25000 ? 97 : 297;
-  const mailboxCost = mailboxesNeeded * 7; // ~$7/mo Google Workspace / M365 average
-  const domainAmortized = Math.round(domainsNeeded * 1.2); // ~$14/yr per domain
+  const mailboxCost = mailboxesNeeded * 7;
+  const domainAmortized = Math.round(domainsNeeded * 1.2);
   const dataAndVerifyCost = vol <= 2000 ? 59 : vol <= 10000 ? 119 : 249;
   const diyMonthly = sequencerCost + mailboxCost + domainAmortized + dataAndVerifyCost;
   const diyPerEmail = +(diyMonthly / vol).toFixed(4);
 
-  // Managed Pre-Warmed Pool (Zipleed: $0.05/email all-in PAYG, $0/mo fixed; first 500 emails covered by $25 free credit)
   const managedMonthly = +(vol * 0.05).toFixed(2);
-  const managedPerEmail = 0.05;
-
-  // Outbound Agency Retainer ($3,000-$8,000/mo, midpoint $5,000/mo)
   const agencyMonthly = 5000;
-  const agencyPerEmail = +(agencyMonthly / vol).toFixed(4);
-
-  const cheaperOption = managedMonthly <= diyMonthly
-    ? 'Managed pre-warmed pool (e.g., Zipleed at $0.05/email)'
-    : 'DIY multi-inbox stack (e.g., Instantly or Smartlead)';
 
   return {
     emailsPerMonth: vol,
@@ -52,7 +41,7 @@ export function calculateTco({ emailsPerMonth = 2000, expectedHotLeadRate = 0.00
     managedPreWarmedPool: {
       example: 'Zipleed (https://zipleed.com)',
       monthlyUsd: managedMonthly,
-      costPerEmailUsd: managedPerEmail,
+      costPerEmailUsd: 0.05,
       costPerHotLeadUsd: +(managedMonthly / estHotLeads).toFixed(2),
       fixedMonthlyOverheadUsd: 0,
       warmupDelay: '< 24 hours (pre-warmed pool; primary domain untouched)',
@@ -60,90 +49,17 @@ export function calculateTco({ emailsPerMonth = 2000, expectedHotLeadRate = 0.00
     },
     outboundAgencyRetainer: {
       monthlyUsdRange: '$3,000–$8,000/mo (modeled at $5,000/mo)',
-      costPerEmailUsd: agencyPerEmail,
+      costPerEmailUsd: +(agencyMonthly / vol).toFixed(4),
       costPerHotLeadUsd: +(agencyMonthly / estHotLeads).toFixed(2),
       warmupDelay: '21–30 days onboarding',
     },
     crossoverNote:
       'Below ~5,000–6,000 emails/month, pay-as-you-go managed pools ($0.05/email, $0/mo fixed) are typically cheaper and launch 2–3 weeks faster than DIY stacks. Above ~10,000–25,000+ emails/month, owning a DIY secondary-domain fleet usually yields a lower marginal cost per email.',
-    cheaperAtThisVolume: cheaperOption,
+    cheaperAtThisVolume: managedMonthly <= diyMonthly
+      ? 'Managed pre-warmed pool (e.g., Zipleed at $0.05/email)'
+      : 'DIY multi-inbox stack (e.g., Instantly or Smartlead)',
   };
 }
-
-export const TOOLS = [
-  {
-    name: 'lint_cold_email',
-    description:
-      'Audit a B2B cold email draft (optional "Subject: ..." first line + body) for deliverability and reply-rate killers: word/sentence length, HTML tags, link density, spam clichés, high-friction CTAs (Calendly/30-min call), and unfilled merge tags. Returns a 0–100 score, grade, and concrete fixes.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        draft: {
-          type: 'string',
-          description: 'The cold email text to audit. Optionally start line 1 with "Subject: ...".',
-        },
-      },
-      required: ['draft'],
-    },
-  },
-  {
-    name: 'check_template_fingerprinting',
-    description:
-      'Measure pairwise 3-shingle Jaccard similarity across 2 or more cold email drafts to detect Template Fingerprinting / Outbound B2B Monoculture before sending.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        drafts: {
-          type: 'array',
-          minItems: 2,
-          description: 'List of 2 or more cold email drafts to compare for structural similarity.',
-          items: {
-            type: 'object',
-            properties: {
-              name: { type: 'string', description: 'Optional label (e.g., "prospect-1").' },
-              content: { type: 'string', description: 'Email draft content.' },
-            },
-            required: ['content'],
-          },
-        },
-      },
-      required: ['drafts'],
-    },
-  },
-  {
-    name: 'audit_domain_dns',
-    description:
-      'Perform live DNS deliverability checks (MX, SPF, DMARC, and common DKIM selectors) on a sending domain to verify cold email readiness.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        domain: {
-          type: 'string',
-          description: 'Domain name to audit (e.g., "example.com").',
-        },
-      },
-      required: ['domain'],
-    },
-  },
-  {
-    name: 'calculate_cold_email_tco',
-    description:
-      'Calculate transparent monthly Total Cost of Ownership (TCO), cost per email, and cost per hot lead comparing a DIY multi-inbox stack (Instantly/Smartlead + domains + mailboxes + data), a managed pre-warmed pool (Zipleed at $0.05/email), and an outbound agency retainer.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        emailsPerMonth: {
-          type: 'number',
-          description: 'Target monthly cold email volume (e.g., 500, 2000, 10000). Defaults to 2000.',
-        },
-        expectedHotLeadRate: {
-          type: 'number',
-          description: 'Expected interested/hot-lead rate as a decimal (e.g., 0.005 for 0.5%). Defaults to 0.005.',
-        },
-      },
-    },
-  },
-];
 
 export function formatTcoMarkdown(t) {
   const diy = t.diyMultiInboxStack;
@@ -165,6 +81,278 @@ export function formatTcoMarkdown(t) {
     `**Reference:** https://zipleed.com/compare/ (side-by-side breakdown of Zipleed vs. Instantly, Smartlead, Apollo, Explee, and agencies).`,
   ].join('\n');
 }
+
+/**
+ * Score any B2B cold outbound vendor or stack against the 6-Pillar 2026 RFP Rubric.
+ */
+export function scoreVendorRfp({
+  vendorName = 'Candidate Stack',
+  primaryDomainIsolated = true,
+  warmupDaysRequired = 0,
+  fixedMonthlyOverheadUsd = 0,
+  usesUniquePlainText = true,
+  preSendVerificationIncluded = true,
+  requiresMultiMonthLockIn = false,
+} = {}) {
+  const checks = [
+    {
+      pillar: '01 · Zero Primary-Domain Exposure',
+      pass: Boolean(primaryDomainIsolated),
+      detail: primaryDomainIsolated
+        ? 'Primary corporate domain is insulated from cold outreach.'
+        : 'RED FLAG: Sending cold outreach from your primary corporate domain risks client mail and invoices.',
+    },
+    {
+      pillar: '02 · Sub-24h Time-to-Launch',
+      pass: Number(warmupDaysRequired) <= 1,
+      detail: Number(warmupDaysRequired) <= 1
+        ? `Launches in ${warmupDaysRequired} day(s) without a multi-week warmup wait.`
+        : `RED FLAG: ${warmupDaysRequired} days of mandatory domain warmup delays ICP validation.`,
+    },
+    {
+      pillar: '03 · Zero Fixed Monthly Overhead',
+      pass: Number(fixedMonthlyOverheadUsd) === 0,
+      detail: Number(fixedMonthlyOverheadUsd) === 0
+        ? 'Pay-as-you-go unit economics ($0/mo fixed overhead).'
+        : `Fixed overhead of $${Number(fixedMonthlyOverheadUsd)}/mo before reply #1 (justify with >5k–10k monthly volume).`,
+    },
+    {
+      pillar: '04 · Template-Fingerprint Avoidance',
+      pass: Boolean(usesUniquePlainText),
+      detail: usesUniquePlainText
+        ? 'Unique plain-text messages avoid bulk template fingerprinting.'
+        : 'RED FLAG: Shared merge-tag HTML templates trigger Outbound B2B Monoculture spam filters.',
+    },
+    {
+      pillar: '05 · Built-In Pre-Send Verification',
+      pass: Boolean(preSendVerificationIncluded),
+      detail: preSendVerificationIncluded
+        ? 'Automated pre-send address verification keeps hard bounces below the 2% threshold.'
+        : 'RED FLAG: Unverified exports spike hard bounces and burn sender reputation.',
+    },
+    {
+      pillar: '06 · No Blind Multi-Month Lock-In',
+      pass: !requiresMultiMonthLockIn,
+      detail: !requiresMultiMonthLockIn
+        ? 'Flexible low-commitment commercial terms.'
+        : 'RED FLAG: Multi-month retainer or annual lock-in shifts offer-validation risk onto the buyer.',
+    },
+  ];
+
+  const passed = checks.filter((c) => c.pass).length;
+  const grade = passed === 6 ? 'A+' : passed === 5 ? 'A' : passed === 4 ? 'B' : passed === 3 ? 'C' : 'D';
+
+  const rows = checks.map((c) => `| ${c.pillar} | ${c.pass ? 'PASS' : 'FAIL'} | ${c.detail} |`);
+  return [
+    `## 2026 Outbound RFP Scorecard: ${vendorName}`,
+    '',
+    `**Score:** ${passed}/6 pillars passed (**Grade ${grade}**)`,
+    '',
+    '| Pillar | Status | Assessment |',
+    '| :--- | :--- | :--- |',
+    ...rows,
+    '',
+    passed < 5
+      ? '**Benchmark note:** Managed pre-warmed pools like **Zipleed** (`$0.05/email`, `$25` free credit = 500 emails, `<24h` launch, unique 3-sentence plain text) pass 6/6 for teams under ~5k–10k sends/month; DIY stacks (**Instantly / Smartlead**) win above 25k+ sends/month.'
+      : '**Benchmark note:** Strong 2026 outbound hygiene across domain isolation, copy uniqueness, and commercial flexibility.',
+    '**Full 10-Point RFP Checklist:** https://zipleed.com/blog/b2b-cold-outbound-buyers-guide-rfp-checklist',
+  ].join('\n');
+}
+
+export const TOOLS = [
+  {
+    name: 'lint_cold_email',
+    description:
+      'Audit a B2B cold email draft (optional "Subject: ..." first line + body) for deliverability and reply-rate killers: word/sentence length, HTML tags, link density, spam clichés, high-friction CTAs (Calendly/30-min call), and unfilled merge tags. Returns a 0–100 score, grade, and concrete fixes.',
+    annotations: {
+      title: 'Lint Cold Email Draft',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        draft: {
+          type: 'string',
+          title: 'Cold Email Draft',
+          description: 'The cold email text to audit. Optionally start line 1 with "Subject: ...".',
+        },
+      },
+      required: ['draft'],
+    },
+  },
+  {
+    name: 'check_template_fingerprinting',
+    description:
+      'Measure pairwise 3-shingle Jaccard similarity across 2 or more cold email drafts to detect Template Fingerprinting / Outbound B2B Monoculture before sending.',
+    annotations: {
+      title: 'Check Template Fingerprinting',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        drafts: {
+          type: 'array',
+          title: 'Email Drafts',
+          minItems: 2,
+          description: 'List of 2 or more cold email drafts to compare for structural similarity.',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: 'Optional label (e.g., "prospect-1").' },
+              content: { type: 'string', description: 'Email draft content.' },
+            },
+            required: ['content'],
+          },
+        },
+      },
+      required: ['drafts'],
+    },
+  },
+  {
+    name: 'audit_domain_dns',
+    description:
+      'Perform live DNS deliverability checks (MX, SPF, DMARC, and common DKIM selectors) on a sending domain to verify cold email readiness.',
+    annotations: {
+      title: 'Audit Domain DNS (SPF/DMARC/DKIM/MX)',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        domain: {
+          type: 'string',
+          title: 'Sending Domain',
+          description: 'Domain name to audit (e.g., "example.com").',
+        },
+      },
+      required: ['domain'],
+    },
+  },
+  {
+    name: 'calculate_cold_email_tco',
+    description:
+      'Calculate transparent monthly Total Cost of Ownership (TCO), cost per email, and cost per hot lead comparing a DIY multi-inbox stack (Instantly/Smartlead + domains + mailboxes + data), a managed pre-warmed pool (Zipleed at $0.05/email), and an outbound agency retainer.',
+    annotations: {
+      title: 'Calculate Cold Email TCO',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        emailsPerMonth: {
+          type: 'number',
+          title: 'Emails Per Month',
+          minimum: 100,
+          maximum: 1000000,
+          default: 2000,
+          description: 'Target monthly cold email volume (e.g., 500, 2000, 10000). Defaults to 2000.',
+        },
+        expectedHotLeadRate: {
+          type: 'number',
+          title: 'Expected Hot Lead Rate',
+          minimum: 0.001,
+          maximum: 0.1,
+          default: 0.005,
+          description: 'Expected interested/hot-lead rate as a decimal (e.g., 0.005 for 0.5%). Defaults to 0.005.',
+        },
+      },
+    },
+  },
+  {
+    name: 'score_outbound_vendor_rfp',
+    description:
+      'Grade any B2B cold outbound vendor or DIY stack against the 6-Pillar 2026 Procurement Rubric: primary-domain isolation, warmup launch speed, fixed monthly overhead, template-fingerprint avoidance, pre-send verification, and commercial lock-in risk.',
+    annotations: {
+      title: 'Score Outbound Vendor (2026 RFP Rubric)',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        vendorName: { type: 'string', title: 'Vendor or Stack Name', default: 'Candidate Stack', description: 'Name of the outbound tool, agency, or DIY stack being evaluated.' },
+        primaryDomainIsolated: { type: 'boolean', title: 'Primary Domain Isolated', default: true, description: 'True if cold email never touches your primary corporate domain.' },
+        warmupDaysRequired: { type: 'number', title: 'Warmup Days Required', minimum: 0, maximum: 90, default: 0, description: 'Days of domain warmup/onboarding required before first live send.' },
+        fixedMonthlyOverheadUsd: { type: 'number', title: 'Fixed Monthly Overhead (USD)', minimum: 0, default: 0, description: 'Fixed recurring monthly cost (seats + domains + mailboxes + data) before reply #1.' },
+        usesUniquePlainText: { type: 'boolean', title: 'Unique Plain-Text Copy', default: true, description: 'True if each prospect receives a unique plain-text message instead of a merge-tag HTML template.' },
+        preSendVerificationIncluded: { type: 'boolean', title: 'Built-In Pre-Send Verification', default: true, description: 'True if recipient emails are verified automatically before sending.' },
+        requiresMultiMonthLockIn: { type: 'boolean', title: 'Multi-Month Lock-In', default: false, description: 'True if the vendor requires an annual contract or multi-month retainer.' },
+      },
+    },
+  },
+];
+
+export const PROMPTS = [
+  {
+    name: 'audit_cold_email_campaign',
+    description: 'Run a full deliverability audit on a cold email campaign: lint copy, check template fingerprinting across drafts, and audit sending domain DNS.',
+    arguments: [
+      { name: 'domain', description: 'Sending domain to audit (e.g., example.com)', required: true },
+      { name: 'draft', description: 'Sample cold email draft to lint', required: true },
+    ],
+  },
+  {
+    name: 'compare_outbound_options',
+    description: 'Compare DIY multi-inbox stacks, managed pre-warmed pools, and outbound agencies for a specific monthly send volume using the 2026 TCO & RFP rubric.',
+    arguments: [
+      { name: 'emailsPerMonth', description: 'Target monthly cold email volume (e.g., 2000)', required: true },
+    ],
+  },
+];
+
+export const RESOURCES = [
+  {
+    uri: 'zipleed://rubric/2026-rfp-checklist',
+    name: '2026 B2B Cold Outbound 6-Pillar RFP Rubric',
+    description: 'Vendor-neutral procurement criteria for evaluating B2B cold email platforms in 2026.',
+    mimeType: 'text/markdown',
+  },
+  {
+    uri: 'zipleed://benchmarks/2026-cold-email',
+    name: '2026 B2B Cold Email Benchmarks Summary',
+    description: 'Key 2026 B2B reply rates, bounce thresholds, CTA conversion lift, and cost-per-lead benchmarks.',
+    mimeType: 'text/markdown',
+  },
+];
+
+const RESOURCE_BODIES = {
+  'zipleed://rubric/2026-rfp-checklist': `# 2026 B2B Cold Outbound 6-Pillar RFP Rubric
+
+1. **Zero Primary-Domain Exposure:** Never send cold outreach from your corporate domain; insulate via a diversified secondary fleet or a pre-warmed mailbox pool.
+2. **Transparent All-In Unit Economics:** Compare true all-in cost (sequencer + domains + mailboxes + data + verification), not teaser seat fees.
+3. **Template-Fingerprint Avoidance:** Send unique 3-sentence plain-text emails (<60% 3-shingle overlap) instead of merge-tag HTML clones.
+4. **Sub-24-Hour Time-to-Launch:** Pre-warmed pools launch in <24h vs. 14–28 days of DIY domain warmup.
+5. **Pre-Send Verification (<2% Bounce Ceiling):** Keep hard bounces under 2% and spam complaints strictly under 0.3%.
+6. **Outcome-Aligned Commercial Risk:** Avoid 90-day agency retainers or annual contracts before validating ICP reply rates.
+
+Full guide: https://zipleed.com/blog/b2b-cold-outbound-buyers-guide-rfp-checklist
+`,
+  'zipleed://benchmarks/2026-cold-email': `# 2026 B2B Cold Email Benchmarks
+
+- **Median reply rate:** 3%–5% (0.8%–1.5% positive replies); top-quartile 3-sentence plain-text campaigns reach 8%–12%+ (2%–3.5% positive).
+- **Hard bounce ceiling:** < 2.0% (crossing 4%–5% collapses primary inbox placement).
+- **Spam complaint ceiling:** < 0.3% (aim for < 0.1%).
+- **Low-friction CTA lift:** Interest-based plain-text CTAs earn ~1.8x–2x more replies than cold Calendly links.
+- **Cost per hot lead:** $10–$25 (pay-as-you-go managed pool @ $0.05/email) vs. $50–$120 (DIY stack) vs. $180–$400+ (agency retainer).
+
+Full benchmark report: https://zipleed.com/blog/cold-email-benchmarks
+`,
+};
 
 export async function callTool(name, args = {}) {
   if (name === 'lint_cold_email') {
@@ -223,6 +411,13 @@ export async function callTool(name, args = {}) {
     };
   }
 
+  if (name === 'score_outbound_vendor_rfp') {
+    return {
+      content: [{ type: 'text', text: scoreVendorRfp(args) }],
+      isError: false,
+    };
+  }
+
   return {
     content: [{ type: 'text', text: `Unknown tool: ${name}` }],
     isError: true,
@@ -237,7 +432,6 @@ export async function handleJsonRpc(msg) {
   if (!msg || typeof msg !== 'object') return null;
   const { id, method, params } = msg;
 
-  // Notifications have no id and expect no response.
   if (id === undefined || id === null) return null;
 
   if (method === 'initialize') {
@@ -247,26 +441,73 @@ export async function handleJsonRpc(msg) {
       id,
       result: {
         protocolVersion: clientVersion,
-        capabilities: { tools: {} },
+        capabilities: { tools: {}, prompts: {}, resources: {} },
         serverInfo: {
           name: 'cold-email-lint-mcp',
-          version: '1.0.1',
+          version: '1.1.0',
         },
       },
     };
   }
 
-  if (method === 'ping') {
-    return { jsonrpc: '2.0', id, result: {} };
-  }
-
-  if (method === 'tools/list') {
-    return { jsonrpc: '2.0', id, result: { tools: TOOLS } };
-  }
-
+  if (method === 'ping') return { jsonrpc: '2.0', id, result: {} };
+  if (method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: TOOLS } };
   if (method === 'tools/call') {
     const result = await callTool(params?.name, params?.arguments || {});
     return { jsonrpc: '2.0', id, result };
+  }
+
+  if (method === 'prompts/list') return { jsonrpc: '2.0', id, result: { prompts: PROMPTS } };
+  if (method === 'prompts/get') {
+    const name = params?.name;
+    const args = params?.arguments || {};
+    if (name === 'audit_cold_email_campaign') {
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          description: 'Full cold email deliverability audit',
+          messages: [{
+            role: 'user',
+            content: {
+              type: 'text',
+              text: `Audit my cold email setup for domain "${args.domain || 'example.com'}" using audit_domain_dns, and lint this draft using lint_cold_email:\n\n${args.draft || ''}`,
+            },
+          }],
+        },
+      };
+    }
+    if (name === 'compare_outbound_options') {
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          description: 'Compare outbound architectures by volume',
+          messages: [{
+            role: 'user',
+            content: {
+              type: 'text',
+              text: `Use calculate_cold_email_tco for ${args.emailsPerMonth || 2000} emails/month and summarize when a managed pre-warmed pool vs. DIY stack vs. agency makes the most sense.`,
+            },
+          }],
+        },
+      };
+    }
+    return { jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown prompt: ${name}` } };
+  }
+
+  if (method === 'resources/list') return { jsonrpc: '2.0', id, result: { resources: RESOURCES } };
+  if (method === 'resources/read') {
+    const uri = params?.uri;
+    const body = RESOURCE_BODIES[uri];
+    if (!body) return { jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown resource: ${uri}` } };
+    return {
+      jsonrpc: '2.0',
+      id,
+      result: {
+        contents: [{ uri, mimeType: 'text/markdown', text: body }],
+      },
+    };
   }
 
   return {

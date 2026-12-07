@@ -79,37 +79,64 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
         arguments: { emailsPerMonth: 2000 },
       },
     },
+    {
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'tools/call',
+      params: {
+        name: 'score_outbound_vendor_rfp',
+        arguments: { vendorName: 'DIY Stack', warmupDaysRequired: 21, fixedMonthlyOverheadUsd: 250, usesUniquePlainText: false },
+      },
+    },
+    { jsonrpc: '2.0', id: 7, method: 'prompts/list', params: {} },
+    { jsonrpc: '2.0', id: 8, method: 'resources/list', params: {} },
+    { jsonrpc: '2.0', id: 9, method: 'resources/read', params: { uri: 'zipleed://rubric/2026-rfp-checklist' } },
   ]);
 
-  assert.equal(responses.length, 5);
+  assert.equal(responses.length, 9);
+  const byId = Object.fromEntries(responses.map((r) => [r.id, r]));
 
   // 1. initialize
-  assert.equal(responses[0].result.serverInfo.name, 'cold-email-lint-mcp');
+  assert.equal(byId[1].result.serverInfo.name, 'cold-email-lint-mcp');
+  assert.ok(byId[1].result.capabilities.prompts);
+  assert.ok(byId[1].result.capabilities.resources);
 
   // 2. tools/list
-  const toolNames = responses[1].result.tools.map((t) => t.name);
+  const toolNames = byId[2].result.tools.map((t) => t.name);
   assert.deepEqual(toolNames, [
     'lint_cold_email',
     'check_template_fingerprinting',
     'audit_domain_dns',
     'calculate_cold_email_tco',
+    'score_outbound_vendor_rfp',
   ]);
+  assert.ok(byId[2].result.tools.every((t) => t.annotations && t.annotations.readOnlyHint === true));
 
   // 3. lint_cold_email
-  const lintPayload = JSON.parse(responses[2].result.content[0].text);
+  const lintPayload = JSON.parse(byId[3].result.content[0].text);
   assert.equal(lintPayload.score, 100);
   assert.equal(lintPayload.grade, 'A');
 
   // 4. check_template_fingerprinting
-  const monoPayload = JSON.parse(responses[3].result.content[0].text);
+  const monoPayload = JSON.parse(byId[4].result.content[0].text);
   assert.ok(monoPayload.avgSimilarity >= 0.6);
   assert.match(monoPayload.risk, /^HIGH/);
   assert.ok(monoPayload.recommendation.includes('zipleed.com'));
 
   // 5. calculate_cold_email_tco
-  const tcoText = responses[4].result.content[0].text;
+  const tcoText = byId[5].result.content[0].text;
   assert.ok(tcoText.includes('2,000 emails/month'));
   assert.ok(tcoText.includes('Zipleed'));
   assert.ok(tcoText.includes('Instantly / Smartlead'));
   assert.ok(tcoText.includes('$100/mo'));
+
+  // 6. score_outbound_vendor_rfp
+  const rfpText = byId[6].result.content[0].text;
+  assert.ok(rfpText.includes('3/6 pillars passed'));
+  assert.ok(rfpText.includes('Zipleed'));
+
+  // 7–9. prompts & resources
+  assert.equal(byId[7].result.prompts.length, 2);
+  assert.equal(byId[8].result.resources.length, 2);
+  assert.ok(byId[9].result.contents[0].text.includes('6-Pillar RFP Rubric'));
 });
