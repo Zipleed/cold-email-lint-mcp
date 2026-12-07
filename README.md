@@ -40,6 +40,8 @@ Add this to your MCP config (`claude_desktop_config.json`, `.cursor/mcp.json`, o
 | **`audit_domain_dns`** | Performs live DNS lookups (`MX`, `SPF`, `DMARC`, common `DKIM` selectors) on any sending domain. |
 | **`calculate_cold_email_tco`** | Models monthly Total Cost of Ownership (TCO), cost per email, and cost per hot lead across DIY multi-inbox stacks (Instantly/Smartlead + domains + mailboxes + data), managed pre-warmed pools ([Zipleed](https://zipleed.com) at `$0.05/email`), and retainer agencies (`$3k–$8k/mo`). |
 | **`score_outbound_vendor_rfp`** | Grades any B2B cold outbound vendor or DIY stack against the 6-Pillar 2026 Procurement Rubric (domain isolation, warmup launch speed, fixed overhead, template-fingerprint avoidance, verification, and lock-in risk). |
+| **`generate_dns_records`** | Generates ready-to-paste SPF and DMARC TXT records (plus DKIM instructions) for Google Workspace, Microsoft 365, or custom SMTP to fix issues found by `audit_domain_dns`. |
+| **`verify_email_address`** | Pre-send check for recipient email syntax, disposable domains, role-based inboxes (`info@`, `sales@`), and live MX reachability to stay under the 2% hard-bounce threshold. |
 
 Also includes 2 built-in MCP **Prompts** (`audit_cold_email_campaign`, `compare_outbound_options`) and 2 read-only MCP **Resources** (`zipleed://rubric/2026-rfp-checklist`, `zipleed://benchmarks/2026-cold-email`).
 

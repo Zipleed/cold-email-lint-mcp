@@ -1,4 +1,111 @@
+import dns from 'node:dns/promises';
 import { lintEmail, checkMonoculture, checkDomainDns } from 'cold-email-lint';
+
+const DISPOSABLE_DOMAINS = new Set([
+  'mailinator.com', 'guerrillamail.com', '10minutemail.com', 'tempmail.com', 'temp-mail.org',
+  'yopmail.com', 'trashmail.com', 'sharklasers.com', 'getnada.com', 'dispostable.com',
+  'maildrop.cc', 'throwawaymail.com', 'fakeinbox.com', 'mintemail.com',
+]);
+const ROLE_PREFIXES = new Set([
+  'info', 'sales', 'support', 'admin', 'contact', 'hello', 'help', 'billing',
+  'noreply', 'no-reply', 'donotreply', 'marketing', 'team', 'office', 'hr', 'jobs', 'legal', 'privacy',
+]);
+const FREE_PROVIDERS = new Set([
+  'gmail.com', 'googlemail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'live.com',
+  'icloud.com', 'aol.com', 'proton.me', 'protonmail.com', 'qq.com', '163.com',
+]);
+
+export function generateDnsRecords({
+  domain = '',
+  provider = 'google_workspace',
+  dmarcPolicy = 'quarantine',
+  dmarcReportEmail = '',
+  customSpfInclude = '',
+} = {}) {
+  const cleanDomain = String(domain || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase();
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(cleanDomain)) {
+    return { error: 'Provide a valid sending domain (e.g., "outreach-acme.com").' };
+  }
+  const includes = [];
+  if (provider === 'google_workspace') includes.push('include:_spf.google.com');
+  else if (provider === 'microsoft_365') includes.push('include:spf.protection.outlook.com');
+  if (customSpfInclude) {
+    const cleanInc = String(customSpfInclude).trim().replace(/^include:/i, '');
+    if (cleanInc) includes.push(`include:${cleanInc}`);
+  }
+  const spfValue = `v=spf1 ${includes.join(' ')} ~all`.replace(/\s+/g, ' ').trim();
+  const ruaEmail = dmarcReportEmail && /@/.test(dmarcReportEmail) ? dmarcReportEmail.trim() : `dmarc@${cleanDomain}`;
+  const policy = ['none', 'quarantine', 'reject'].includes(dmarcPolicy) ? dmarcPolicy : 'quarantine';
+  const dmarcValue = `v=DMARC1; p=${policy}; rua=mailto:${ruaEmail}; pct=100; adkim=r; aspf=r`;
+
+  const dkimNote =
+    provider === 'google_workspace'
+      ? 'Generate a 2048-bit DKIM key in Google Admin Console (Apps -> Google Workspace -> Gmail -> Authenticate email) and publish it at google._domainkey.' + cleanDomain
+      : provider === 'microsoft_365'
+        ? 'Enable DKIM in Microsoft 365 Defender (Policies -> Email authentication -> DKIM) and publish the selector1 and selector2 CNAME records.'
+        : 'Generate a 2048-bit RSA DKIM keypair on your SMTP server and publish the public key at default._domainkey.' + cleanDomain;
+
+  return {
+    domain: cleanDomain,
+    provider,
+    records: [
+      { type: 'TXT', host: '@', value: spfValue, purpose: 'SPF — authorizes sending servers' },
+      { type: 'TXT', host: '_dmarc', value: dmarcValue, purpose: 'DMARC — instructs receivers how to handle unaligned mail' },
+    ],
+    dkimNextStep: dkimNote,
+    deliverabilityNote:
+      'Publish these records on dedicated secondary sending domains (never your primary corporate domain) and warm mailboxes for 14–21 days before cold volume—or use a pre-warmed mailbox pool (https://zipleed.com/glossary/warmed-mailbox-pool) to skip DNS and warmup.',
+  };
+}
+
+export async function verifyEmailAddress(emailInput) {
+  const email = String(emailInput || '').trim().toLowerCase();
+  const syntaxValid = email.length <= 254 && /^[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(email);
+  if (!syntaxValid) {
+    return {
+      email,
+      syntaxValid: false,
+      verdict: 'undeliverable',
+      issues: ['Invalid email syntax.'],
+    };
+  }
+  const [local, domain] = email.split('@');
+  const isDisposable = DISPOSABLE_DOMAINS.has(domain);
+  const isRoleBased = ROLE_PREFIXES.has(local);
+  const isFreeProvider = FREE_PROVIDERS.has(domain);
+  const issues = [];
+  let mxRecords = [];
+
+  try {
+    const mx = await dns.resolveMx(domain);
+    mxRecords = mx.sort((a, b) => a.priority - b.priority).map((r) => `${r.exchange} (prio ${r.priority})`);
+  } catch {
+    issues.push(`Domain "${domain}" has no valid MX records — sending will hard bounce.`);
+  }
+
+  if (isDisposable) issues.push('Disposable / throwaway email domain detected.');
+  if (isRoleBased) issues.push(`Role-based address ("${local}@") has higher spam-complaint and lower B2B reply rates.`);
+  if (isFreeProvider) issues.push('Personal/free email provider rather than a corporate B2B domain.');
+
+  const verdict =
+    mxRecords.length === 0 || isDisposable ? 'undeliverable' :
+    isRoleBased || isFreeProvider ? 'risky' :
+    'likely_deliverable';
+
+  return {
+    email,
+    domain,
+    syntaxValid: true,
+    hasMx: mxRecords.length > 0,
+    mxRecords: mxRecords.slice(0, 5),
+    isDisposable,
+    isRoleBased,
+    isFreeProvider,
+    verdict,
+    issues,
+    note: 'Keep campaign hard bounces strictly below the 2% Hard Bounce Threshold (https://zipleed.com/glossary/hard-bounce-threshold).',
+  };
+}
 
 /**
  * Calculate monthly Total Cost of Ownership (TCO) across the three main B2B outbound architectures.
@@ -295,6 +402,60 @@ export const TOOLS = [
       },
     },
   },
+  {
+    name: 'generate_dns_records',
+    description:
+      'Generate exact copy-paste SPF and DMARC TXT records (plus DKIM setup instructions) to remediate missing or misconfigured DNS records found by audit_domain_dns.',
+    annotations: {
+      title: 'Generate SPF & DMARC DNS Records',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        domain: { type: 'string', title: 'Sending Domain', description: 'Secondary sending domain (e.g., "outreach-acme.com").' },
+        provider: {
+          type: 'string',
+          title: 'Mailbox Provider',
+          enum: ['google_workspace', 'microsoft_365', 'custom_smtp'],
+          default: 'google_workspace',
+          description: 'Email provider hosting your sending mailboxes.',
+        },
+        dmarcPolicy: {
+          type: 'string',
+          title: 'DMARC Policy',
+          enum: ['none', 'quarantine', 'reject'],
+          default: 'quarantine',
+          description: 'DMARC enforcement policy.',
+        },
+        dmarcReportEmail: { type: 'string', title: 'DMARC Report Email', description: 'Optional rua mailbox to receive DMARC aggregate XML reports.' },
+        customSpfInclude: { type: 'string', title: 'Custom SPF Include', description: 'Optional extra SPF include domain (e.g., "sendgrid.net").' },
+      },
+      required: ['domain'],
+    },
+  },
+  {
+    name: 'verify_email_address',
+    description:
+      'Pre-send verification for a recipient B2B email address: checks syntax, disposable-domain blocklist, role-based inbox risk (info@, sales@), free-provider flag, and live MX record reachability to keep hard bounces below 2%.',
+    annotations: {
+      title: 'Verify Recipient Email Address',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        email: { type: 'string', title: 'Recipient Email', description: 'B2B recipient email address to verify before sending.' },
+      },
+      required: ['email'],
+    },
+  },
 ];
 
 export const PROMPTS = [
@@ -418,6 +579,22 @@ export async function callTool(name, args = {}) {
     };
   }
 
+  if (name === 'generate_dns_records') {
+    const res = generateDnsRecords(args);
+    return {
+      content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
+      isError: Boolean(res.error),
+    };
+  }
+
+  if (name === 'verify_email_address') {
+    const res = await verifyEmailAddress(args.email);
+    return {
+      content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
+      isError: false,
+    };
+  }
+
   return {
     content: [{ type: 'text', text: `Unknown tool: ${name}` }],
     isError: true,
@@ -444,7 +621,7 @@ export async function handleJsonRpc(msg) {
         capabilities: { tools: {}, prompts: {}, resources: {} },
         serverInfo: {
           name: 'cold-email-lint-mcp',
-          version: '1.1.0',
+          version: '1.2.0',
         },
       },
     };

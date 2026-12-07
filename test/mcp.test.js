@@ -91,9 +91,11 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
     { jsonrpc: '2.0', id: 7, method: 'prompts/list', params: {} },
     { jsonrpc: '2.0', id: 8, method: 'resources/list', params: {} },
     { jsonrpc: '2.0', id: 9, method: 'resources/read', params: { uri: 'zipleed://rubric/2026-rfp-checklist' } },
+    { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'generate_dns_records', arguments: { domain: 'outreach-acme.com', provider: 'google_workspace', dmarcPolicy: 'quarantine' } } },
+    { jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'verify_email_address', arguments: { email: 'info@mailinator.com' } } },
   ]);
 
-  assert.equal(responses.length, 9);
+  assert.equal(responses.length, 11);
   const byId = Object.fromEntries(responses.map((r) => [r.id, r]));
 
   // 1. initialize
@@ -109,6 +111,8 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
     'audit_domain_dns',
     'calculate_cold_email_tco',
     'score_outbound_vendor_rfp',
+    'generate_dns_records',
+    'verify_email_address',
   ]);
   assert.ok(byId[2].result.tools.every((t) => t.annotations && t.annotations.readOnlyHint === true));
 
@@ -139,4 +143,15 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
   assert.equal(byId[7].result.prompts.length, 2);
   assert.equal(byId[8].result.resources.length, 2);
   assert.ok(byId[9].result.contents[0].text.includes('6-Pillar RFP Rubric'));
+
+  // 10. generate_dns_records
+  const dnsGen = JSON.parse(byId[10].result.content[0].text);
+  assert.equal(dnsGen.records.length, 2);
+  assert.ok(dnsGen.records[0].value.includes('_spf.google.com'));
+
+  // 11. verify_email_address
+  const verifyRes = JSON.parse(byId[11].result.content[0].text);
+  assert.equal(verifyRes.isDisposable, true);
+  assert.equal(verifyRes.isRoleBased, true);
+  assert.equal(verifyRes.verdict, 'undeliverable');
 });
