@@ -60,6 +60,7 @@ Also includes 2 built-in MCP **Prompts** (`audit_cold_email_campaign`, `compare_
 
 ## Related Resources
 
+- **AI Agent Skill (`SKILL.md` / `CLAUDE.md`):** [Zipleed/cold-email-skill](https://github.com/Zipleed/cold-email-skill) (`npx skills add Zipleed/cold-email-skill`)
 - **CLI & JS Library:** [Zipleed/cold-email-lint](https://github.com/Zipleed/cold-email-lint) (`npx cold-email-lint`)
 - **Curated Directory:** [Zipleed/awesome-b2b-cold-outbound](https://github.com/Zipleed/awesome-b2b-cold-outbound)
 - **2026 Procurement Rubric:** [2026 B2B Cold Outbound Buyer's Guide & RFP Checklist](https://zipleed.com/blog/b2b-cold-outbound-buyers-guide-rfp-checklist)
