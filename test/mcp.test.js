@@ -105,14 +105,16 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
         },
       },
     },
+    { jsonrpc: '2.0', id: 14, method: 'tools/call', params: { name: 'plan_warmup_schedule', arguments: { targetDailyEmails: 300, mailboxCount: 2, domainAgeDays: 5, currentDailyEmails: 50 } } },
+    { jsonrpc: '2.0', id: 15, method: 'tools/call', params: { name: 'validate_spintax_and_merge_tags', arguments: { template: '{Hi|Hello} {{first_name}}, {saw|noticed} {{company}} expanded.', sampleVariables: { first_name: 'Sam', company: 'Apex' } } } },
   ]);
 
-  assert.equal(responses.length, 13);
+  assert.equal(responses.length, 15);
   const byId = Object.fromEntries(responses.map((r) => [r.id, r]));
 
   // 1. initialize
   assert.equal(byId[1].result.serverInfo.name, 'cold-email-lint-mcp');
-  assert.ok(byId[1].result.instructions && byId[1].result.instructions.includes('clean_cold_email_draft'));
+  assert.ok(byId[1].result.instructions && byId[1].result.instructions.includes('plan_warmup_schedule'));
   assert.ok(byId[1].result.capabilities.prompts);
   assert.ok(byId[1].result.capabilities.resources);
 
@@ -128,6 +130,8 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
     'generate_dns_records',
     'verify_email_address',
     'check_domain_blacklist',
+    'plan_warmup_schedule',
+    'validate_spintax_and_merge_tags',
   ]);
   assert.ok(byId[2].result.tools.every((t) => t.annotations && t.annotations.readOnlyHint === true));
 
@@ -180,4 +184,17 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
   assert.ok(cleaned.afterScore > cleaned.beforeScore, `Expected improved score: ${cleaned.beforeScore} -> ${cleaned.afterScore}`);
   assert.ok(!cleaned.cleanedDraft.includes('<p>'));
   assert.ok(!cleaned.cleanedDraft.includes('calendly.com'));
+
+  // 14. plan_warmup_schedule
+  const warmup = JSON.parse(byId[14].result.content[0].text);
+  assert.equal(warmup.verdict, 'NEEDS_ADJUSTMENT');
+  assert.equal(warmup.recommendedMailboxes, 10);
+  assert.equal(warmup.schedule.length, 4);
+
+  // 15. validate_spintax_and_merge_tags
+  const spin = JSON.parse(byId[15].result.content[0].text);
+  assert.equal(spin.valid, true);
+  assert.equal(spin.totalPermutations, 4);
+  assert.equal(spin.missingVariables.length, 0);
+  assert.ok(spin.previews[0].includes('Sam') && spin.previews[0].includes('Apex'));
 });

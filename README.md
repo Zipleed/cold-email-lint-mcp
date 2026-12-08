@@ -44,6 +44,8 @@ Add this to your MCP config (`claude_desktop_config.json`, `.cursor/mcp.json`, o
 | **`generate_dns_records`** | Generates ready-to-paste SPF and DMARC TXT records (plus DKIM instructions) for Google Workspace, Microsoft 365, or custom SMTP to fix issues found by `audit_domain_dns`. |
 | **`verify_email_address`** | Pre-send check for recipient email syntax, disposable domains, role-based inboxes (`info@`, `sales@`), and live MX reachability to stay under the 2% hard-bounce threshold. |
 | **`check_domain_blacklist`** | Queries major public domain blocklists / DNSBLs (Spamhaus DBL, SURBL Multi, URIBL Multi, NordSpam DBL) to detect active domain reputation listings. |
+| **`plan_warmup_schedule`** | Validates target daily cold volume against 30/day-per-mailbox & 14-day domain age ceilings and outputs a safe 4-week warmup and ramp schedule. |
+| **`validate_spintax_and_merge_tags`** | Checks `{a|b}` spintax brace balance, empty options, and `{{merge_tag}}` variable coverage, returning total permutations and rendered previews. |
 
 Also includes 2 built-in MCP **Prompts** (`audit_cold_email_campaign`, `compare_outbound_options`) and 2 read-only MCP **Resources** (`zipleed://rubric/2026-rfp-checklist`, `zipleed://benchmarks/2026-cold-email`).
 

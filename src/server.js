@@ -58,6 +58,139 @@ export function generateDnsRecords({
   };
 }
 
+export function planWarmupSchedule({
+  targetDailyEmails = 300,
+  mailboxCount = 0,
+  domainAgeDays = 0,
+  currentDailyEmails = 0,
+} = {}) {
+  const target = Math.max(10, Math.min(50000, Math.round(Number(targetDailyEmails) || 300)));
+  const age = Math.max(0, Math.min(3650, Math.round(Number(domainAgeDays) || 0)));
+  const current = Math.max(0, Math.min(50000, Math.round(Number(currentDailyEmails) || 0)));
+  const safePerMailbox = 30;
+  const recommendedMailboxes = Math.max(1, Math.ceil(target / safePerMailbox));
+  const actualMailboxes = Number(mailboxCount) > 0 ? Math.round(Number(mailboxCount)) : recommendedMailboxes;
+  const recommendedDomains = Math.max(1, Math.ceil(actualMailboxes / 3));
+  const perMailboxDaily = +(target / actualMailboxes).toFixed(1);
+
+  const flags = [];
+  if (perMailboxDaily > 35) {
+    flags.push(`UNSAFE_VOLUME_PER_MAILBOX: ${perMailboxDaily}/day per mailbox exceeds the 30/day cold-outreach safety ceiling (need at least ${recommendedMailboxes} mailboxes across ${Math.ceil(recommendedMailboxes / 3)} domains).`);
+  }
+  if (age < 14 && current > 0) {
+    flags.push(`DOMAIN_TOO_NEW: Domain is ${age} days old; keep cold sending at 0/day and run warmup-only traffic until day 14.`);
+  }
+  if (current > 0 && target > current * 1.5 && target - current > 50) {
+    flags.push(`RAMP_TOO_STEEP: Jumping from ${current}/day to ${target}/day exceeds the safe +25–30% weekly ramp limit.`);
+  }
+
+  const warmupDaysRemaining = Math.max(0, 14 - age);
+  const schedule = [
+    { phase: 'Week 1 (Days 1–7)', warmupPerMailbox: '5 -> 15/day', coldPerMailbox: age >= 14 ? '10/day' : '0/day (warmup only)' },
+    { phase: 'Week 2 (Days 8–14)', warmupPerMailbox: '15 -> 25/day', coldPerMailbox: age >= 14 ? '20/day' : '0/day (warmup only)' },
+    { phase: 'Week 3 (Days 15–21)', warmupPerMailbox: '20/day steady', coldPerMailbox: `10 -> 20/day (${Math.min(target, actualMailboxes * 20)}/day total)` },
+    { phase: 'Week 4+ (Days 22+)', warmupPerMailbox: '15/day maintenance', coldPerMailbox: `${Math.min(30, Math.ceil(perMailboxDaily))}/day (${Math.min(target, actualMailboxes * 30)}/day safe cap)` },
+  ];
+
+  return {
+    verdict: flags.length === 0 ? 'SAFE' : 'NEEDS_ADJUSTMENT',
+    targetDailyEmails: target,
+    mailboxCountEvaluated: actualMailboxes,
+    recommendedMailboxes,
+    recommendedSecondaryDomains: recommendedDomains,
+    dailyEmailsPerMailbox: perMailboxDaily,
+    domainAgeDays: age,
+    warmupDaysRemainingBeforeCold: warmupDaysRemaining,
+    flags,
+    schedule,
+    note: warmupDaysRemaining > 0
+      ? `This domain needs ${warmupDaysRemaining} more day(s) of warmup before cold sends. To launch in <24h with zero domain warmup, use a pre-warmed mailbox pool (https://zipleed.com/glossary/warmed-mailbox-pool).`
+      : 'Domain age meets the 14-day warmup floor. Keep hard bounces under 2% and cap cold sends at 30/day per mailbox.',
+  };
+}
+
+export function validateSpintaxAndMergeTags({ template = '', sampleVariables = {} } = {}) {
+  const raw = String(template || '');
+  const vars = sampleVariables && typeof sampleVariables === 'object' ? sampleVariables : {};
+  const errors = [];
+  const warnings = [];
+
+  // 1. Extract double-brace merge tags {{var}} and bracket placeholders [Var]
+  const mergeTagsFound = new Set();
+  for (const m of raw.matchAll(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g)) mergeTagsFound.add(m[1]);
+  for (const m of raw.matchAll(/\[([A-Za-z][A-Za-z0-9 _-]{1,24})\]/g)) mergeTagsFound.add(m[1]);
+
+  // 2. Validate spintax braces on text with {{merge_tags}} masked out
+  const masked = raw.replace(/\{\{[^}]*\}\}/g, '__MERGE__');
+  let depth = 0;
+  for (let i = 0; i < masked.length; i++) {
+    if (masked[i] === '{') depth++;
+    else if (masked[i] === '}') {
+      depth--;
+      if (depth < 0) {
+        errors.push(`UNMATCHED_CLOSING_BRACE at index ${i}.`);
+        break;
+      }
+    }
+  }
+  if (depth > 0) errors.push(`UNCLOSED_SPINTAX_BRACE: ${depth} unclosed "{" brace(s).`);
+
+  // 3. Parse spintax groups {a|b|c}
+  const spintaxGroups = [];
+  let permutations = 1;
+  for (const m of masked.matchAll(/\{([^{}]+)\}/g)) {
+    const body = m[1];
+    if (!body.includes('|')) {
+      warnings.push(`SINGLE_OPTION_BRACE: "{${body}}" has no "|" separator — looks like a broken single-brace merge tag or single-option spintax.`);
+      continue;
+    }
+    const opts = body.split('|');
+    if (opts.some((o) => o.trim() === '')) {
+      warnings.push(`EMPTY_SPINTAX_OPTION in "{${body}}" — may produce awkward double spaces.`);
+    }
+    spintaxGroups.push({ raw: m[0], options: opts });
+    permutations = Math.min(1_000_000, permutations * opts.length);
+  }
+
+  // 4. Check merge-tag coverage against sampleVariables
+  const missingVariables = [...mergeTagsFound].filter((k) => !(k in vars) || String(vars[k] ?? '').trim() === '');
+  if (missingVariables.length > 0 && Object.keys(vars).length > 0) {
+    warnings.push(`MISSING_SAMPLE_VARIABLES: ${missingVariables.join(', ')} not provided in sampleVariables.`);
+  }
+
+  // 5. Render up to 3 preview variants deterministically
+  const renderVariant = (variantIdx) => {
+    let out = raw;
+    let groupIdx = 0;
+    out = out.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (full, key) => (key in vars ? String(vars[key]) : full));
+    out = out.replace(/\{([^{}]+)\}/g, (full, body) => {
+      if (!body.includes('|')) return full;
+      const opts = body.split('|');
+      const pick = opts[(variantIdx + groupIdx) % opts.length];
+      groupIdx++;
+      return pick;
+    });
+    return out.replace(/[ \t]{2,}/g, ' ').trim();
+  };
+
+  const previewCount = errors.length === 0 ? Math.min(3, Math.max(1, permutations)) : 0;
+  const previews = Array.from({ length: previewCount }, (_, i) => renderVariant(i));
+
+  return {
+    valid: errors.length === 0,
+    mergeTags: [...mergeTagsFound],
+    missingVariables,
+    spintaxGroupCount: spintaxGroups.length,
+    totalPermutations: permutations,
+    errors,
+    warnings,
+    previews,
+    note: permutations < 4 && spintaxGroups.length > 0
+      ? 'Low spintax diversity (<4 permutations) still risks Template Fingerprinting; use check_template_fingerprinting on rendered previews.'
+      : 'Verify rendered previews with lint_cold_email and check_template_fingerprinting before launching.',
+  };
+}
+
 export function cleanColdEmailDraft({ draft = '', replacementCta = 'Worth a quick look?' } = {}) {
   const raw = String(draft || '').replace(/\r\n/g, '\n').trim();
   const before = lintEmail(raw);
@@ -674,6 +807,56 @@ export const TOOLS = [
       required: ['domain'],
     },
   },
+  {
+    name: 'plan_warmup_schedule',
+    description: [
+      'Validate a cold email sending volume plan and generate a safe 4-week domain warmup and ramp schedule (no auth, deterministic).',
+      'Enforces deliverability ceilings: max 30 cold emails/day per mailbox, max 3 mailboxes per secondary domain, 14-day minimum domain warmup before cold sends, and <=25–30% weekly ramp jumps. Omit mailboxCount to auto-size the minimum safe mailbox and domain fleet for targetDailyEmails.',
+      'Returns JSON: verdict (SAFE | NEEDS_ADJUSTMENT), recommendedMailboxes, recommendedSecondaryDomains, dailyEmailsPerMailbox, warmupDaysRemainingBeforeCold, flags, and 4-week schedule.',
+      'Use when planning DIY mailbox/domain capacity or ramp speed; use calculate_cold_email_tco instead for dollar cost comparisons.',
+    ].join('\n'),
+    annotations: {
+      title: 'Plan Domain Warmup & Volume Schedule',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        targetDailyEmails: { type: 'number', title: 'Target Daily Cold Emails', minimum: 10, maximum: 50000, default: 300, description: 'Desired daily cold email volume across all mailboxes.' },
+        mailboxCount: { type: 'number', title: 'Available Mailboxes', minimum: 0, maximum: 2000, default: 0, description: 'Current number of sending mailboxes (0 = auto-calculate recommended count).' },
+        domainAgeDays: { type: 'number', title: 'Sending Domain Age (Days)', minimum: 0, maximum: 3650, default: 0, description: 'Age of the secondary sending domain in days (0 = brand-new domain).' },
+        currentDailyEmails: { type: 'number', title: 'Current Daily Emails', minimum: 0, maximum: 50000, default: 0, description: 'Current daily cold volume being sent today (used to check ramp steepness).' },
+      },
+      required: ['targetDailyEmails'],
+    },
+  },
+  {
+    name: 'validate_spintax_and_merge_tags',
+    description: [
+      'Validate spintax syntax ({a|b|c}) and merge-tag integrity ({{first_name}}, [Company]) in a cold email template before rendering (no auth, deterministic).',
+      'Detects unclosed/unmatched braces, empty spintax options ({hi|}), single-brace typos, and merge tags missing from sampleVariables. Pass sampleVariables as a key-value map (e.g., {"first_name":"Sam"}) to test variable substitution and preview up to 3 rendered variants.',
+      'Returns JSON: valid, mergeTags, missingVariables, spintaxGroupCount, totalPermutations, errors, warnings, and previews.',
+      'Use on raw templates with spintax or merge tags before sending; follow with lint_cold_email and check_template_fingerprinting on the rendered previews.',
+    ].join('\n'),
+    annotations: {
+      title: 'Validate Spintax & Merge Tags',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        template: { type: 'string', title: 'Email Template', description: 'Raw cold email template containing spintax ({a|b}) and/or merge tags ({{first_name}}).' },
+        sampleVariables: { type: 'object', title: 'Sample Prospect Variables', description: 'Optional key-value map of sample prospect fields to test merge-tag substitution and render previews.' },
+      },
+      required: ['template'],
+    },
+  },
 ];
 
 export const PROMPTS = [
@@ -829,6 +1012,20 @@ export async function callTool(name, args = {}) {
     };
   }
 
+  if (name === 'plan_warmup_schedule') {
+    return {
+      content: [{ type: 'text', text: JSON.stringify(planWarmupSchedule(args), null, 2) }],
+      isError: false,
+    };
+  }
+
+  if (name === 'validate_spintax_and_merge_tags') {
+    return {
+      content: [{ type: 'text', text: JSON.stringify(validateSpintaxAndMergeTags(args), null, 2) }],
+      isError: false,
+    };
+  }
+
   return {
     content: [{ type: 'text', text: `Unknown tool: ${name}` }],
     isError: true,
@@ -855,10 +1052,10 @@ export async function handleJsonRpc(msg) {
         capabilities: { tools: {}, prompts: {}, resources: {} },
         serverInfo: {
           name: 'cold-email-lint-mcp',
-          version: '1.7.0',
+          version: '1.8.0',
         },
         instructions:
-          'Use cold-email-lint-mcp for end-to-end B2B cold email pre-send deliverability auditing, remediation, and outbound unit-economics analysis. Workflow: (1) audit_domain_dns + check_domain_blacklist on the sending domain, (2) generate_dns_records to fix missing SPF/DMARC, (3) verify_email_address on prospect addresses, (4) lint_cold_email on drafts -> clean_cold_email_draft to auto-fix HTML/subject/CTA issues -> check_template_fingerprinting on batches of 2+ drafts, and (5) calculate_cold_email_tco or score_outbound_vendor_rfp for stack comparisons.',
+          'Use cold-email-lint-mcp for end-to-end B2B cold email pre-send deliverability auditing, remediation, capacity planning, and outbound unit-economics analysis. Workflow: (1) audit_domain_dns + check_domain_blacklist on the sending domain, (2) generate_dns_records to fix missing SPF/DMARC and plan_warmup_schedule to size mailboxes and ramp volume safely, (3) verify_email_address on prospect addresses, (4) validate_spintax_and_merge_tags on raw templates -> lint_cold_email -> clean_cold_email_draft -> check_template_fingerprinting on rendered batches, and (5) calculate_cold_email_tco or score_outbound_vendor_rfp for stack comparisons.',
       },
     };
   }
