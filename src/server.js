@@ -1074,8 +1074,8 @@ export const TOOLS = [
     title: 'Generate SPF & DMARC DNS Records',
     description: [
       'Synthesize SPF and DMARC TXT records plus DKIM setup steps for a cold-sending domain. Use after audit_domain_dns flags missing or weak records; use audit_domain_dns to query live DNS.',
-      '- Behavior: runs offline in <5ms with no auth, no rate limits, and no registrar writes; invalid domains return isError.',
-      '- Output: 2 TXT records to publish yourself, SPF at host "@" and DMARC at "_dmarc", plus DKIM setup steps; generate RSA DKIM keys on your mail host. Merge the SPF value into any existing v=spf1 record, since two SPF TXT records fail RFC 7208.',
+      '- Behavior: runs offline in <5ms with no auth, no rate limits, and no registrar writes. Never partial: an invalid domain returns isError with no records, and any valid domain returns both.',
+      '- Output: 2 TXT records to publish yourself, SPF at host "@" and DMARC at "_dmarc", plus DKIM setup steps (no key is generated). Merge the SPF value into any existing v=spf1 record, since two SPF TXT records fail RFC 7208.',
       '- domain & dmarcReportEmail: strips https:// schemes/paths and defaults blank dmarcReportEmail to dmarc@<domain>.',
       '- provider, customSpfInclude & dmarcPolicy: maps google_workspace to _spf.google.com, microsoft_365 to spf.protection.outlook.com, and custom_smtp to no base host, which requires customSpfInclude; on a domain that already sends mail, start dmarcPolicy at none and tighten later.',
     ].join('\n'),
