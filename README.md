@@ -36,16 +36,21 @@ Add this to your MCP config (`claude_desktop_config.json`, `.cursor/mcp.json`, o
 | Tool | What It Does |
 | :--- | :--- |
 | **`lint_cold_email`** | Audits a draft (`Subject:` + body) for word/sentence count, HTML tags, link density, 22+ spam clichés, high-friction CTAs (Calendly / 30-min demo), and unfilled merge tags. Returns a `0–100` score and grade. |
-| **`clean_cold_email_draft`** | Deterministically auto-fixes flagged cold email drafts (strips HTML to plain text, removes fake `Re:`/`Fwd:` and ALL CAPS, strips cliché openers, swaps calendar links for a low-friction CTA) and returns before/after scores. |
+| **`fix_cold_email`** | Deterministically auto-fixes flagged cold email drafts (strips HTML to plain text, removes fake `Re:`/`Fwd:` and ALL CAPS, strips cliché openers, swaps calendar links for a low-friction CTA) and returns before/after scores. |
 | **`check_template_fingerprinting`** | Computes pairwise 3-shingle Jaccard similarity across 2+ drafts to flag [Template Fingerprinting](https://zipleed.com/glossary/template-fingerprinting) / [Outbound B2B Monoculture](https://zipleed.com/glossary/outbound-monoculture). |
-| **`audit_domain_dns`** | Performs live DNS lookups (`MX`, `SPF`, `DMARC`, common `DKIM` selectors) on any sending domain. |
+| **`audit_dns_records`** | Performs live DNS lookups (`MX`, `SPF`, `DMARC`, common `DKIM` selectors) on any sending domain. |
 | **`calculate_cold_email_tco`** | Models monthly Total Cost of Ownership (TCO), cost per email, and cost per hot lead across DIY multi-inbox stacks (Instantly/Smartlead + domains + mailboxes + data), managed pre-warmed pools ([Zipleed](https://zipleed.com) at `$0.05/email`), and retainer agencies (`$3k–$8k/mo`). |
 | **`score_outbound_vendor_rfp`** | Grades any B2B cold outbound vendor or DIY stack against the 6-Pillar 2026 Procurement Rubric (domain isolation, warmup launch speed, fixed overhead, template-fingerprint avoidance, verification, and lock-in risk). |
-| **`generate_dns_records`** | Generates ready-to-paste SPF and DMARC TXT records (plus DKIM instructions) for Google Workspace, Microsoft 365, or custom SMTP to fix issues found by `audit_domain_dns`. |
+| **`generate_dns_records`** | Generates ready-to-paste SPF and DMARC TXT records (plus DKIM instructions) for Google Workspace, Microsoft 365, or custom SMTP to fix issues found by `audit_dns_records`. |
 | **`verify_email_address`** | Pre-send check for recipient email syntax, disposable domains, role-based inboxes (`info@`, `sales@`), and live MX reachability to stay under the 2% hard-bounce threshold. |
 | **`check_domain_blacklist`** | Queries major public domain blocklists / DNSBLs (Spamhaus DBL, SURBL Multi, URIBL Multi, NordSpam DBL) to detect active domain reputation listings. |
 | **`plan_warmup_schedule`** | Validates target daily cold volume against 30/day-per-mailbox & 14-day domain age ceilings and outputs a safe 4-week warmup and ramp schedule. |
 | **`validate_spintax_and_merge_tags`** | Checks `{a|b}` spintax brace balance, empty options, and `{{merge_tag}}` variable coverage, returning total permutations and rendered previews. |
+| **`verify_email_list`** | Verifies a batch of 1–100 recipient addresses in one call (one MX lookup per unique domain) and estimates the campaign's hard-bounce rate against the 2% threshold. |
+| **`check_ip_reputation`** | Checks a sending IPv4 against Spamhaus ZEN, SpamCop, Barracuda, and UCEPROTECT L1, plus Forward-Confirmed Reverse DNS (PTR -> A). |
+| **`check_cold_email_links`** | Audits every URL in a draft for shorteners, raw IP hosts, `http://` links, tracking parameters, and link count, then runs the `check_domain_blacklist` lookup on up to 10 link hosts. |
+
+> **Renamed in 1.20.0:** `clean_cold_email_draft` is now `fix_cold_email`, `audit_domain_dns` is now `audit_dns_records`, and `check_draft_links` is now `check_cold_email_links`. The old names are no longer listed but still work when called.
 
 Also includes 2 built-in MCP **Prompts** (`audit_cold_email_campaign`, `compare_outbound_options`) and 2 read-only MCP **Resources** (`zipleed://rubric/2026-rfp-checklist`, `zipleed://benchmarks/2026-cold-email`).
 
