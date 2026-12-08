@@ -99,7 +99,7 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
       id: 13,
       method: 'tools/call',
       params: {
-        name: 'fix_cold_email',
+        name: 'clean_cold_email_draft',
         arguments: {
           draft: 'Subject: Re: URGENT!!!\n\n<p>Hope this email finds you well! Saw your team expanded in Ohio.</p><p>Book here: https://calendly.com/acme/demo</p>',
         },
@@ -109,26 +109,11 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
     { jsonrpc: '2.0', id: 15, method: 'tools/call', params: { name: 'validate_spintax_and_merge_tags', arguments: { template: '{Hi|Hello} {{first_name}}, {saw|noticed} {{company}} expanded.', sampleVariables: { first_name: 'Sam', company: 'Apex' } } } },
     { jsonrpc: '2.0', id: 16, method: 'tools/call', params: { name: 'verify_email_list', arguments: { emails: ['info@mailinator.com', 'INFO@mailinator.com', 'not-an-email'] } } },
     { jsonrpc: '2.0', id: 17, method: 'tools/call', params: { name: 'check_ip_reputation', arguments: { ip: '192.168.1.1' } } },
-    { jsonrpc: '2.0', id: 18, method: 'tools/call', params: { name: 'check_cold_email_links', arguments: { draft: 'Hi Sam, see https://bit.ly/demo-link and http://example.com?utm_source=cold', checkDnsbl: false } } },
+    { jsonrpc: '2.0', id: 18, method: 'tools/call', params: { name: 'check_draft_links', arguments: { draft: 'Hi Sam, see https://bit.ly/demo-link and http://example.com?utm_source=cold', checkDnsbl: false } } },
     { jsonrpc: '2.0', id: 19, method: 'tools/call', params: { name: 'check_domain_blacklist', arguments: { domain: 'https://203.0.113.10./path' } } },
-    { jsonrpc: '2.0', id: 20, method: 'tools/call', params: { name: 'check_ip_reputation', arguments: { ip: ' 192.0.2.1 ' } } },
-    { jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'generate_dns_records', arguments: { domain: 'outreach-acme.com', provider: 'custom_smtp', customSpfInclude: 'ip4:203.0.113.10' } } },
-    { jsonrpc: '2.0', id: 22, method: 'tools/call', params: { name: 'generate_dns_records', arguments: { domain: 'outreach-acme.com', provider: 'custom_smtp', customSpfInclude: 'include:_spf.Example.net' } } },
-    {
-      jsonrpc: '2.0',
-      id: 23,
-      method: 'tools/call',
-      params: {
-        name: 'check_template_fingerprinting',
-        arguments: { drafts: Array.from({ length: 27 }, (_, i) => ({ content: `Unique opener number ${i} about topic ${i * 7} for prospect ${i * 13}.` })) },
-      },
-    },
-    { jsonrpc: '2.0', id: 24, method: 'tools/call', params: { name: 'check_draft_links', arguments: { draft: 'Hi Sam, worth a quick look?' } } },
-    { jsonrpc: '2.0', id: 25, method: 'tools/call', params: { name: 'clean_cold_email_draft', arguments: { draft: 'Subject: Re: quick idea\n\nSaw your team expanded in Ohio. Worth a quick look?' } } },
-    { jsonrpc: '2.0', id: 26, method: 'tools/call', params: { name: 'audit_domain_dns', arguments: {} } },
   ]);
 
-  assert.equal(responses.length, 26);
+  assert.equal(responses.length, 19);
   const byId = Object.fromEntries(responses.map((r) => [r.id, r]));
 
   // 1. initialize
@@ -141,9 +126,9 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
   const toolNames = byId[2].result.tools.map((t) => t.name);
   assert.deepEqual(toolNames, [
     'lint_cold_email',
-    'fix_cold_email',
+    'clean_cold_email_draft',
     'check_template_fingerprinting',
-    'audit_dns_records',
+    'audit_domain_dns',
     'calculate_cold_email_tco',
     'score_outbound_vendor_rfp',
     'generate_dns_records',
@@ -153,7 +138,7 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
     'validate_spintax_and_merge_tags',
     'verify_email_list',
     'check_ip_reputation',
-    'check_cold_email_links',
+    'check_draft_links',
   ]);
   assert.ok(byId[2].result.tools.every((t) => t.annotations && t.annotations.readOnlyHint === true));
   const jsonTools = byId[2].result.tools.filter((t) => !['calculate_cold_email_tco', 'score_outbound_vendor_rfp'].includes(t.name));
@@ -205,7 +190,7 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
   assert.equal(blRes.checks.length, 4);
   assert.equal(blRes.inconclusiveCount, blRes.checks.filter((c) => !['clean', 'listed'].includes(c.status)).length);
 
-  // 13. fix_cold_email
+  // 13. clean_cold_email_draft
   const cleaned = JSON.parse(byId[13].result.content[0].text);
   assert.ok(cleaned.afterScore > cleaned.beforeScore, `Expected improved score: ${cleaned.beforeScore} -> ${cleaned.afterScore}`);
   assert.ok(!cleaned.cleanedDraft.includes('<p>'));
@@ -236,7 +221,7 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
   const ipErr = JSON.parse(byId[17].result.content[0].text);
   assert.ok(ipErr.error.includes('Private'));
 
-  // 18. check_cold_email_links (offline structural check)
+  // 18. check_draft_links (offline structural check)
   const linkRes = JSON.parse(byId[18].result.content[0].text);
   assert.equal(linkRes.verdict, 'HIGH_RISK');
   assert.equal(linkRes.linkCount, 2);
@@ -246,30 +231,4 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
   // 19. check_domain_blacklist (IPv4 literal rejected before any DNS query)
   assert.equal(byId[19].result.isError, true);
   assert.ok(JSON.parse(byId[19].result.content[0].text).error.includes('check_ip_reputation'));
-
-  // 20. check_ip_reputation (public IP: whitespace trimmed, partial failures counted)
-  const ipRes = JSON.parse(byId[20].result.content[0].text);
-  assert.equal(ipRes.ip, '192.0.2.1');
-  assert.equal(ipRes.checks.length, 4);
-  assert.equal(ipRes.inconclusiveCount, ipRes.checks.filter((c) => !['clean', 'listed'].includes(c.status)).length);
-
-  // 21–22. generate_dns_records (customSpfInclude must be one hostname)
-  assert.equal(byId[21].result.isError, true);
-  assert.ok(JSON.parse(byId[21].result.content[0].text).error.includes('customSpfInclude'));
-  const customSpf = JSON.parse(byId[22].result.content[0].text);
-  assert.equal(customSpf.records[0].value, 'v=spf1 include:_spf.example.net ~all');
-
-  // 23. check_template_fingerprinting (drafts past the first 25 are dropped and counted)
-  const capped = JSON.parse(byId[23].result.content[0].text);
-  assert.equal(capped.draftCount, 25);
-  assert.equal(capped.pairCount, 300);
-  assert.equal(capped.truncatedCount, 2);
-  assert.equal(capped.pairs[0].a, 'draft-1');
-  assert.equal(JSON.parse(byId[4].result.content[0].text).truncatedCount, 0);
-
-  // 24–26. Pre-1.20 tool names still resolve through tools/call aliases
-  assert.equal(JSON.parse(byId[24].result.content[0].text).verdict, 'CLEAN_NO_LINKS');
-  assert.ok(!JSON.parse(byId[25].result.content[0].text).cleanedDraft.includes('Re:'));
-  assert.equal(byId[26].result.isError, true);
-  assert.ok(byId[26].result.content[0].text.includes('"domain"'));
 });
