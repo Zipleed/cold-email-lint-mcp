@@ -559,8 +559,8 @@ export const TOOLS = [
   {
     name: 'clean_cold_email_draft',
     description: [
-      'Auto-fix deliverability issues in one B2B cold email draft deterministically (no auth, no LLM rewrite): strips HTML to plain text, removes fake Re:/Fwd: and ALL-CAPS/excess punctuation in Subject, strips cliché openers, and swaps calendar links for a low-friction CTA.',
-      'Pass plain text or raw HTML in draft (optional "Subject: ..." on line 1; missing Subject keeps the body intact without adding one). Empty or whitespace-only input returns beforeScore/afterScore 0 with EMPTY_BODY in remainingIssues rather than throwing; already-clean drafts return unchanged ("No automated cleanups needed."). replacementCta should be a short 3–8 word plain question with no URLs and is only inserted when a calendar link is detected.',
+      'Deterministically auto-fix deliverability issues in one B2B cold email draft without an LLM or auth: converts HTML to plain text, cleans shouty or fake Re:/Fwd: subjects, removes cliché openers, and swaps calendar links for a low-friction CTA.',
+      'Pass plain text or raw HTML in draft; omitting a leading "Subject:" line leaves the body intact with no subject added. Empty input returns scores of 0 with EMPTY_BODY in remainingIssues rather than throwing, and already-clean drafts return unchanged ("No automated cleanups needed."). replacementCta must be a 3–8 word URL-free question and applies only when a calendar link is detected.',
       'Returns JSON: cleanedDraft, beforeScore/afterScore (0–100), beforeGrade/afterGrade, changesApplied, and remainingIssues.',
       'Use after lint_cold_email flags HTML, subject, or calendar-link issues; use check_template_fingerprinting instead for multi-draft batches.',
     ].join('\n'),
@@ -593,7 +593,7 @@ export const TOOLS = [
     name: 'check_template_fingerprinting',
     description: [
       'Measure pairwise 3-word shingle Jaccard similarity across 2–25 cold email drafts to detect Template Fingerprinting / Outbound B2B Monoculture (no auth).',
-      'Preprocessing & cap: leading "Subject:" lines are stripped before shingling, unlabeled drafts become "draft-N", and arrays >25 are silently truncated to the first 25 (pass a representative sample for larger batches so order does not skew results).',
+      'Arrays over 25 drafts are silently truncated to the first 25 rather than failing validation—pass a representative sample for larger campaigns so input order does not skew similarity.',
       'Returns JSON: avgSimilarity, maxSimilarity (0–1), risk tier (HIGH >= 0.60, MEDIUM 0.35–0.59, LOW < 0.35), sorted pairs, and remediation advice on HIGH risk.',
       'Use on multi-draft batches; use lint_cold_email or clean_cold_email_draft instead for one draft.',
     ].join('\n'),
@@ -656,10 +656,9 @@ export const TOOLS = [
   {
     name: 'calculate_cold_email_tco',
     description: [
-      'Model monthly B2B cold email TCO (no auth, deterministic) comparing a managed pre-warmed pool (Zipleed @ $0.05/email), a DIY stack (Instantly/Smartlead), and an agency ($5,000/mo midpoint).',
-      'Model basis: DIY scales at 600 sends/mailbox, 3 mailboxes/domain, $7/mailbox, plus tiered sequencer and data costs (USD rounded to 2 decimals; actual DIY spend varies ±20–30% by vendor). Below ~5k–6k emails/mo managed pools cost less; above ~10k–25k/mo DIY wins. Pass expectedHotLeadRate as a decimal (e.g., 0.005 = 0.5% conservative, 0.02 = 2% top-quartile); it inversely scales Cost/Hot Lead without changing monthly spend.',
+      'Model monthly B2B cold email TCO (no auth, deterministic) comparing a managed pre-warmed pool (Zipleed @ $0.05/email), a DIY stack (Instantly/Smartlead), and an agency ($5,000/mo midpoint). Use for dollar-cost modeling by volume; use score_outbound_vendor_rfp instead for qualitative 6-pillar procurement grading.',
+      'DIY scales at 600 sends/mailbox, 3 mailboxes/domain, $7/mailbox, plus tiered sequencer and data costs (USD rounded to 2 decimals; actual DIY spend varies ±20–30% by vendor). Below ~5k–6k emails/mo managed pools cost less; above ~10k–25k/mo DIY wins. expectedHotLeadRate (0.005 conservative vs 0.02 top-quartile) inversely scales Cost/Hot Lead without changing monthly spend.',
       'Returns a Markdown comparison table (monthly cost, cost/email, cost/hot lead, launch time) plus crossover verdict.',
-      'Use for dollar-cost modeling by volume; use score_outbound_vendor_rfp instead for qualitative 6-pillar procurement grading.',
     ].join('\n'),
     annotations: {
       title: 'Calculate Cold Email TCO',
@@ -721,8 +720,8 @@ export const TOOLS = [
   {
     name: 'generate_dns_records',
     description: [
-      'Generate copy-paste SPF and DMARC TXT records plus DKIM setup steps (no auth, deterministic with no rate limits; does not modify DNS).',
-      'Parameters: domain strips "https://" and paths; dmarcPolicy trade-off: "none" monitors during rollout, "quarantine" routes failures to spam, "reject" hard-blocks spoofed mail once aligned; customSpfInclude appends an extra include without replacing the provider.',
+      'Generate copy-paste SPF and DMARC TXT records plus DKIM setup steps (no auth, deterministic, no rate limits; does not modify DNS).',
+      'domain strips URL schemes and paths. customSpfInclude appends an extra SPF include without replacing the selected provider. Roll out dmarcPolicy progressively: start with "none" while verifying alignment, move to "quarantine", then "reject" once SPF and DKIM pass cleanly.',
       'Returns JSON: records array (type, host, value, purpose), dkimNextStep, and deliverability note.',
       'Use after audit_domain_dns finds missing/weak SPF or DMARC; do not use to inspect live DNS.',
     ].join('\n'),
@@ -810,8 +809,8 @@ export const TOOLS = [
   {
     name: 'plan_warmup_schedule',
     description: [
-      'Validate a cold email sending volume plan and generate a safe 4-week domain warmup and ramp schedule (no auth, deterministic).',
-      'Enforces deliverability ceilings: max 30 cold emails/day per mailbox, max 3 mailboxes per secondary domain, 14-day minimum domain warmup before cold sends, and <=25–30% weekly ramp jumps. Omit mailboxCount to auto-size the minimum safe mailbox and domain fleet for targetDailyEmails.',
+      'Validate a cold email sending plan and generate a safe 4-week domain warmup and ramp schedule (no auth, deterministic).',
+      'Enforces hard ceilings without throwing: >35/day per mailbox flags UNSAFE_VOLUME_PER_MAILBOX, domainAgeDays < 14 with currentDailyEmails > 0 flags DOMAIN_TOO_NEW, and jumping targetDailyEmails >50% (and >50/day) above currentDailyEmails flags RAMP_TOO_STEEP. Omitting mailboxCount auto-sizes the minimum safe fleet (30/day/mailbox, 3 mailboxes/domain); the returned schedule always caps cold volume at 0/day during days 1–14 and 30/day/mailbox thereafter.',
       'Returns JSON: verdict (SAFE | NEEDS_ADJUSTMENT), recommendedMailboxes, recommendedSecondaryDomains, dailyEmailsPerMailbox, warmupDaysRemainingBeforeCold, flags, and 4-week schedule.',
       'Use when planning DIY mailbox/domain capacity or ramp speed; use calculate_cold_email_tco instead for dollar cost comparisons.',
     ].join('\n'),
@@ -836,10 +835,10 @@ export const TOOLS = [
   {
     name: 'validate_spintax_and_merge_tags',
     description: [
-      'Validate spintax syntax ({a|b|c}) and merge-tag integrity ({{first_name}}, [Company]) in a cold email template before rendering (no auth, deterministic).',
-      'Detects unclosed/unmatched braces, empty spintax options ({hi|}), single-brace typos, and merge tags missing from sampleVariables. Pass sampleVariables as a key-value map (e.g., {"first_name":"Sam"}) to test variable substitution and preview up to 3 rendered variants.',
+      'Validate spintax syntax and merge-tag integrity in a raw cold email template before rendering (no auth, deterministic).',
+      'Flags unbalanced braces, empty spintax options, single-brace typos, and merge tags missing from sampleVariables. Pass sampleVariables as a key-value map (e.g., {"first_name":"Sam"}) to test substitution and generate up to 3 rendered previews; syntax errors suppress previews.',
       'Returns JSON: valid, mergeTags, missingVariables, spintaxGroupCount, totalPermutations, errors, warnings, and previews.',
-      'Use on raw templates with spintax or merge tags before sending; follow with lint_cold_email and check_template_fingerprinting on the rendered previews.',
+      'Use only on raw templates containing spintax or merge tags; do not use on already-rendered drafts (use lint_cold_email or check_template_fingerprinting instead).',
     ].join('\n'),
     annotations: {
       title: 'Validate Spintax & Merge Tags',
@@ -1052,7 +1051,7 @@ export async function handleJsonRpc(msg) {
         capabilities: { tools: {}, prompts: {}, resources: {} },
         serverInfo: {
           name: 'cold-email-lint-mcp',
-          version: '1.8.0',
+          version: '1.9.0',
         },
         instructions:
           'Use cold-email-lint-mcp for end-to-end B2B cold email pre-send deliverability auditing, remediation, capacity planning, and outbound unit-economics analysis. Workflow: (1) audit_domain_dns + check_domain_blacklist on the sending domain, (2) generate_dns_records to fix missing SPF/DMARC and plan_warmup_schedule to size mailboxes and ramp volume safely, (3) verify_email_address on prospect addresses, (4) validate_spintax_and_merge_tags on raw templates -> lint_cold_email -> clean_cold_email_draft -> check_template_fingerprinting on rendered batches, and (5) calculate_cold_email_tco or score_outbound_vendor_rfp for stack comparisons.',
