@@ -93,13 +93,15 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
     { jsonrpc: '2.0', id: 9, method: 'resources/read', params: { uri: 'zipleed://rubric/2026-rfp-checklist' } },
     { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'generate_dns_records', arguments: { domain: 'outreach-acme.com', provider: 'google_workspace', dmarcPolicy: 'quarantine' } } },
     { jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'verify_email_address', arguments: { email: 'info@mailinator.com' } } },
+    { jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'check_domain_blacklist', arguments: { domain: 'example.com' } } },
   ]);
 
-  assert.equal(responses.length, 11);
+  assert.equal(responses.length, 12);
   const byId = Object.fromEntries(responses.map((r) => [r.id, r]));
 
   // 1. initialize
   assert.equal(byId[1].result.serverInfo.name, 'cold-email-lint-mcp');
+  assert.ok(byId[1].result.instructions && byId[1].result.instructions.includes('audit_domain_dns'));
   assert.ok(byId[1].result.capabilities.prompts);
   assert.ok(byId[1].result.capabilities.resources);
 
@@ -113,6 +115,7 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
     'score_outbound_vendor_rfp',
     'generate_dns_records',
     'verify_email_address',
+    'check_domain_blacklist',
   ]);
   assert.ok(byId[2].result.tools.every((t) => t.annotations && t.annotations.readOnlyHint === true));
 
@@ -154,4 +157,9 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
   assert.equal(verifyRes.isDisposable, true);
   assert.equal(verifyRes.isRoleBased, true);
   assert.equal(verifyRes.verdict, 'undeliverable');
+
+  // 12. check_domain_blacklist
+  const blRes = JSON.parse(byId[12].result.content[0].text);
+  assert.equal(blRes.domain, 'example.com');
+  assert.equal(blRes.checks.length, 4);
 });

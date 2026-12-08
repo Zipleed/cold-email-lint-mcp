@@ -42,6 +42,7 @@ Add this to your MCP config (`claude_desktop_config.json`, `.cursor/mcp.json`, o
 | **`score_outbound_vendor_rfp`** | Grades any B2B cold outbound vendor or DIY stack against the 6-Pillar 2026 Procurement Rubric (domain isolation, warmup launch speed, fixed overhead, template-fingerprint avoidance, verification, and lock-in risk). |
 | **`generate_dns_records`** | Generates ready-to-paste SPF and DMARC TXT records (plus DKIM instructions) for Google Workspace, Microsoft 365, or custom SMTP to fix issues found by `audit_domain_dns`. |
 | **`verify_email_address`** | Pre-send check for recipient email syntax, disposable domains, role-based inboxes (`info@`, `sales@`), and live MX reachability to stay under the 2% hard-bounce threshold. |
+| **`check_domain_blacklist`** | Queries major public domain blocklists / DNSBLs (Spamhaus DBL, SURBL Multi, URIBL Multi, NordSpam DBL) to detect active domain reputation listings. |
 
 Also includes 2 built-in MCP **Prompts** (`audit_cold_email_campaign`, `compare_outbound_options`) and 2 read-only MCP **Resources** (`zipleed://rubric/2026-rfp-checklist`, `zipleed://benchmarks/2026-cold-email`).
 

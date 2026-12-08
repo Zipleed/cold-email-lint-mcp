@@ -58,6 +58,54 @@ export function generateDnsRecords({
   };
 }
 
+export async function checkDomainBlacklist(domainInput) {
+  const domain = String(domainInput || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase();
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain) || domain.length > 253) {
+    return { domain, error: 'Provide a valid domain name (e.g., "example.com").' };
+  }
+
+  const zones = [
+    { name: 'Spamhaus DBL', zone: 'dbl.spamhaus.org' },
+    { name: 'SURBL Multi', zone: 'multi.surbl.org' },
+    { name: 'URIBL Multi', zone: 'multi.uribl.com' },
+    { name: 'NordSpam DBL', zone: 'dbl.nordspam.com' },
+  ];
+
+  // Public resolver query-refused / error return codes that must NOT be treated as listings.
+  const IGNORE_CODES = new Set(['127.255.255.252', '127.255.255.254', '127.255.255.255', '127.0.0.1']);
+
+  const checks = await Promise.all(
+    zones.map(async ({ name, zone }) => {
+      try {
+        const ips = await dns.resolve4(`${domain}.${zone}`);
+        const validListings = ips.filter((ip) => ip.startsWith('127.') && !IGNORE_CODES.has(ip));
+        if (validListings.length > 0) {
+          return { list: name, zone, status: 'listed', codes: validListings };
+        }
+        return { list: name, zone, status: 'inconclusive_resolver_limit', codes: ips };
+      } catch (err) {
+        if (err && (err.code === 'ENOTFOUND' || err.code === 'ENODATA')) {
+          return { list: name, zone, status: 'clean' };
+        }
+        return { list: name, zone, status: 'lookup_error', error: err?.code || 'UNKNOWN' };
+      }
+    }),
+  );
+
+  const listedOn = checks.filter((c) => c.status === 'listed');
+  const verdict = listedOn.length > 0 ? 'LISTED (High Risk — pause cold sends on this domain)' : 'CLEAN (Not listed on checked domain blocklists)';
+
+  return {
+    domain,
+    verdict,
+    listedCount: listedOn.length,
+    checks,
+    note: listedOn.length > 0
+      ? 'This domain appears on one or more public DNSBLs. Pause outbound sends, investigate bounces/complaints, and request delisting—or use a managed pre-warmed mailbox pool (https://zipleed.com/glossary/warmed-mailbox-pool) so one domain flag never halts your pipeline.'
+      : 'No active listings found on checked public DNSBLs. Pair this with audit_domain_dns and keep hard bounces under 2% to protect domain reputation.',
+  };
+}
+
 export async function verifyEmailAddress(emailInput) {
   const email = String(emailInput || '').trim().toLowerCase();
   const syntaxValid = email.length <= 254 && /^[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(email);
@@ -293,7 +341,7 @@ export const TOOLS = [
   {
     name: 'check_template_fingerprinting',
     description:
-      'Measure pairwise 3-shingle Jaccard similarity across 2 or more cold email drafts to detect Template Fingerprinting / Outbound B2B Monoculture before sending.',
+      'Measure pairwise 3-word shingle Jaccard similarity across 2 to 25 cold email drafts to detect Template Fingerprinting (Outbound B2B Monoculture) before sending. Returns average/max similarity (0–1), pairwise scores, and risk tier (HIGH >= 0.60, MEDIUM 0.35–0.59, LOW < 0.35).',
     annotations: {
       title: 'Check Template Fingerprinting',
       readOnlyHint: true,
@@ -308,12 +356,13 @@ export const TOOLS = [
           type: 'array',
           title: 'Email Drafts',
           minItems: 2,
-          description: 'List of 2 or more cold email drafts to compare for structural similarity.',
+          maxItems: 25,
+          description: 'Array of 2–25 cold email drafts to compare pairwise for structural boilerplate overlap.',
           items: {
             type: 'object',
             properties: {
-              name: { type: 'string', description: 'Optional label (e.g., "prospect-1").' },
-              content: { type: 'string', description: 'Email draft content.' },
+              name: { type: 'string', title: 'Draft Label', description: 'Optional identifier for the draft (e.g., "prospect-1"). Defaults to "draft-N".' },
+              content: { type: 'string', title: 'Draft Body', description: 'Full text of the cold email draft (optional "Subject:" first line is stripped automatically).' },
             },
             required: ['content'],
           },
@@ -456,6 +505,29 @@ export const TOOLS = [
       required: ['email'],
     },
   },
+  {
+    name: 'check_domain_blacklist',
+    description:
+      'Query major public domain blocklists / DNSBLs (Spamhaus DBL, SURBL Multi, URIBL Multi, NordSpam DBL) to check whether a cold email sending domain has an active reputation listing.',
+    annotations: {
+      title: 'Check Domain DNSBL Blacklists',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        domain: {
+          type: 'string',
+          title: 'Sending Domain',
+          description: 'Domain name to check against public DNSBLs (e.g., "example.com").',
+        },
+      },
+      required: ['domain'],
+    },
+  },
 ];
 
 export const PROMPTS = [
@@ -595,6 +667,14 @@ export async function callTool(name, args = {}) {
     };
   }
 
+  if (name === 'check_domain_blacklist') {
+    const res = await checkDomainBlacklist(args.domain);
+    return {
+      content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
+      isError: Boolean(res.error),
+    };
+  }
+
   return {
     content: [{ type: 'text', text: `Unknown tool: ${name}` }],
     isError: true,
@@ -621,8 +701,10 @@ export async function handleJsonRpc(msg) {
         capabilities: { tools: {}, prompts: {}, resources: {} },
         serverInfo: {
           name: 'cold-email-lint-mcp',
-          version: '1.2.0',
+          version: '1.3.0',
         },
+        instructions:
+          'Use cold-email-lint-mcp for end-to-end B2B cold email pre-send deliverability auditing and outbound unit-economics analysis. Typical workflow: (1) audit_domain_dns + check_domain_blacklist on the sending domain, (2) generate_dns_records to fix missing SPF/DMARC, (3) verify_email_address on recipient addresses, (4) lint_cold_email on individual drafts and check_template_fingerprinting on batches of 2+ drafts to prevent Outbound B2B Monoculture, and (5) calculate_cold_email_tco or score_outbound_vendor_rfp when comparing DIY stacks, managed pre-warmed pools, and agencies. All tools are read-only and deterministic.',
       },
     };
   }
