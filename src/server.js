@@ -816,8 +816,8 @@ export const TOOLS = [
     title: 'Lint Cold Email Draft',
     description: [
       'Score one rendered cold email draft from 0 to 100 for copy and deliverability defects. Use for single-draft diagnostics; use validate_spintax_and_merge_tags on raw templates, check_draft_links for link DNSBLs, clean_cold_email_draft to auto-fix copy, or check_template_fingerprinting on 2+ drafts.',
-      '- Behavior: <5ms offline check with no auth, rate limits, LLM calls, or live DNS lookups. Penalizes URL count without checking link blocklists, floors stacked deductions at 0 where >=90 is send-ready grade A, and never throws on empty or HTML input.',
-      '- Parameters: format draft as "Subject: <1-6 words>\\n\\n<40-85 word plain-text body in <=5 sentences>". Omitting "Subject:" skips subject rules and counts line 1 as body words; expand {{tags}} and strip signatures first.',
+      '- Behavior: <5ms offline check with no auth, rate limits, LLM calls, or live DNS lookups. Deducts 5 points for one URL and 15 for 2+ whatever the destination, without checking link blocklists; floors stacked deductions at 0 where >=90 is send-ready grade A, and never throws on empty or HTML input.',
+      '- Parameters: format draft as "Subject: <1-6 words>\\n\\n<40-85 word plain-text body in <=5 sentences>". Omitting "Subject:" skips subject rules and counts line 1 as body words. Expand {{tags}} and strip signatures first.',
     ].join('\n'),
     annotations: {
       title: 'Lint Cold Email Draft',
@@ -1074,9 +1074,10 @@ export const TOOLS = [
     title: 'Generate SPF & DMARC DNS Records',
     description: [
       'Synthesize SPF and DMARC TXT records plus DKIM setup steps for a cold-sending domain. Use after audit_domain_dns flags missing or weak records; use audit_domain_dns to query live DNS.',
-      '- Behavior: runs offline in <5ms with no auth, no rate limits, and no registrar writes, returning isError on invalid domains; generate RSA DKIM keys on your mail host, and merge output with any existing v=spf1 record since two SPF TXT records fail RFC 7208.',
+      '- Behavior: runs offline in <5ms with no auth, no rate limits, and no registrar writes; invalid domains return isError.',
+      '- Output: 2 TXT records to publish yourself, SPF at host "@" and DMARC at "_dmarc", plus DKIM setup steps; generate RSA DKIM keys on your mail host. Merge the SPF value into any existing v=spf1 record, since two SPF TXT records fail RFC 7208.',
       '- domain & dmarcReportEmail: strips https:// schemes/paths and defaults blank dmarcReportEmail to dmarc@<domain>.',
-      '- provider, customSpfInclude & dmarcPolicy: maps google_workspace to _spf.google.com, microsoft_365 to spf.protection.outlook.com, and custom_smtp to no base host, which requires customSpfInclude; advance dmarcPolicy from none to quarantine to reject.',
+      '- provider, customSpfInclude & dmarcPolicy: maps google_workspace to _spf.google.com, microsoft_365 to spf.protection.outlook.com, and custom_smtp to no base host, which requires customSpfInclude; on a domain that already sends mail, start dmarcPolicy at none and tighten later.',
     ].join('\n'),
     annotations: {
       title: 'Generate SPF & DMARC DNS Records',
@@ -1354,7 +1355,7 @@ export const TOOLS = [
     title: 'Check Sending IP Reputation',
     description: [
       'Check a sending IPv4 against 4 DNSBLs (Spamhaus ZEN, SpamCop, Barracuda, UCEPROTECT L1) and Forward-Confirmed Reverse DNS (PTR -> A). Use for SMTP IPv4s; use check_domain_blacklist for domains, check_draft_links for draft URLs, or audit_domain_dns for DNS auth.',
-      '- Behavior: parallel live DNS lookups in 0.2-2s with no auth or retries; 1+ hit sets LISTED, 0 hits without matching PTR->A sets WARN_MISSING_FCRDNS, and resolver caps or timeouts record inconclusive_resolver_limit or lookup_error.',
+      '- Behavior: parallel live DNS lookups in 0.2-2s with no auth, retries, or caching; 1+ hit sets LISTED, 0 hits without matching PTR->A sets WARN_MISSING_FCRDNS, and a zone hit by resolver caps or timeouts is marked inconclusive_resolver_limit or lookup_error in checks[] without failing the call.',
       '- Parameters: pass the SMTP egress IPv4 from a Received header, not the web-host A record; trims whitespace and rejects private IPs, IPv6, hostnames, or CIDR/ports with isError.',
     ].join('\n'),
     annotations: { title: 'Check Sending IP Reputation', readOnlyHint: true, idempotentHint: true, destructiveHint: false, openWorldHint: true },
