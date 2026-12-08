@@ -140,6 +140,9 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
     'check_draft_links',
   ]);
   assert.ok(byId[2].result.tools.every((t) => t.annotations && t.annotations.readOnlyHint === true));
+  const jsonTools = byId[2].result.tools.filter((t) => !['calculate_cold_email_tco', 'score_outbound_vendor_rfp'].includes(t.name));
+  assert.ok(jsonTools.every((t) => t.outputSchema && t.outputSchema.type === 'object'));
+  assert.ok(byId[3].result.structuredContent && byId[3].result.structuredContent.score === 100);
 
   // 3. lint_cold_email
   const lintPayload = JSON.parse(byId[3].result.content[0].text);
