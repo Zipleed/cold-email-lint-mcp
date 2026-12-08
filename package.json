@@ -1,6 +1,6 @@
 {
   "name": "cold-email-lint-mcp",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Free, zero-auth MCP server for B2B cold email deliverability: lint cold email copy, detect template fingerprinting (Outbound B2B Monoculture), audit live SPF/DMARC/DKIM/MX DNS, and calculate DIY vs. managed outbound TCO.",
   "type": "module",
   "main": "./src/server.js",
