@@ -36,7 +36,10 @@ export function generateDnsRecords({
   if (provider === 'google_workspace') includes.push('include:_spf.google.com');
   else if (provider === 'microsoft_365') includes.push('include:spf.protection.outlook.com');
   if (customSpfInclude) {
-    const cleanInc = String(customSpfInclude).trim().replace(/^include:/i, '');
+    const cleanInc = String(customSpfInclude).trim().replace(/^include:/i, '').toLowerCase();
+    if (cleanInc && !/^[a-z0-9_-]+(\.[a-z0-9_-]+)+$/.test(cleanInc)) {
+      return { error: 'customSpfInclude must be one hostname (e.g., "sendgrid.net"). Add ip4:/ip6: mechanisms or further includes to the SPF value by hand.' };
+    }
     if (cleanInc) includes.push(`include:${cleanInc}`);
   }
   const spfValue = `v=spf1 ${includes.join(' ')} ~all`.replace(/\s+/g, ' ').trim();
@@ -530,20 +533,25 @@ export async function checkIpReputation(ipInput) {
   }
 
   const listedOn = checks.filter((c) => c.status === 'listed');
+  const inconclusiveCount = checks.filter((c) => c.status !== 'listed' && c.status !== 'clean').length;
   const verdict = listedOn.length > 0 ? 'LISTED' : !fcrdnsValid ? 'WARN_MISSING_FCRDNS' : 'CLEAN';
+  const baseNote = listedOn.length > 0
+    ? 'This sending IP is listed on one or more public IP DNSBLs. Pause outbound sends from this IP, rotate infrastructure, and request delisting.'
+    : !fcrdnsValid
+      ? 'IP is not listed on checked DNSBLs, but Forward-Confirmed Reverse DNS (PTR -> A) is missing or mismatched—configure PTR to avoid spam-folder filtering.'
+      : 'IP is clean on checked DNSBLs with valid Forward-Confirmed Reverse DNS (FCrDNS).';
 
   return {
     ip,
     verdict,
     listedCount: listedOn.length,
+    inconclusiveCount,
     ptrHostnames: ptrResult,
     fcrdnsValid,
     checks,
-    note: listedOn.length > 0
-      ? 'This sending IP is listed on one or more public IP DNSBLs. Pause outbound sends from this IP, rotate infrastructure, and request delisting.'
-      : !fcrdnsValid
-        ? 'IP is not listed on checked DNSBLs, but Forward-Confirmed Reverse DNS (PTR -> A) is missing or mismatched—configure PTR to avoid spam-folder filtering.'
-        : 'IP is clean on checked DNSBLs with valid Forward-Confirmed Reverse DNS (FCrDNS).',
+    note: inconclusiveCount > 0
+      ? `${baseNote} ${inconclusiveCount} of 4 blocklists could not be verified (see checks[].status), so treat this result as partial.`
+      : baseNote,
   };
 }
 
@@ -816,8 +824,12 @@ export const TOOLS = [
     title: 'Lint Cold Email Draft',
     description: [
       'Score one rendered cold email draft from 0 to 100 for copy and deliverability defects. Use for single-draft diagnostics; use validate_spintax_and_merge_tags on raw templates, check_draft_links for link DNSBLs, clean_cold_email_draft to auto-fix copy, or check_template_fingerprinting on 2+ drafts.',
-      '- Behavior: <5ms offline check with no auth, rate limits, LLM calls, or live DNS lookups. Penalizes URL count without checking link blocklists, floors stacked deductions at 0 where >=90 is send-ready grade A, and never throws on empty or HTML input.',
-      '- Parameters: format draft as "Subject: <1-6 words>\\n\\n<40-85 word plain-text body in <=5 sentences>". Omitting "Subject:" skips subject rules and counts line 1 as body words; expand {{tags}} and strip signatures first.',
+      '- Behavior: deterministic offline rule check in <5ms with no auth, rate limits, LLM calls, or DNS lookups. Never throws: empty input scores 0 with EMPTY_BODY, and HTML is scored rather than rejected.',
+      '- Scoring: starts at 100, subtracts a penalty per triggered rule, and floors at 0; >=90 is send-ready grade A.',
+      '- Links: scored by count, not quality. One http(s) URL costs 5 points and 2+ cost 15, whatever the destination; shorteners, tracking, and blocklist status are left to check_draft_links. Calendar-booking links also cost 10 as a high-friction CTA.',
+      '- draft: put "Subject: <1-6 words>" on line 1, then a 40-85 word plain-text body of <=5 sentences.',
+      '- draft without a "Subject:" line: subject rules are skipped and line 1 counts as body words.',
+      '- draft prep: expand {{merge_tags}} and strip signatures first; unfilled tags cost 25 points, and signature words and links are scored as body.',
     ].join('\n'),
     annotations: {
       title: 'Lint Cold Email Draft',
@@ -1074,9 +1086,14 @@ export const TOOLS = [
     title: 'Generate SPF & DMARC DNS Records',
     description: [
       'Synthesize SPF and DMARC TXT records plus DKIM setup steps for a cold-sending domain. Use after audit_domain_dns flags missing or weak records; use audit_domain_dns to query live DNS.',
-      '- Behavior: runs offline in <5ms with no auth, no rate limits, and no registrar writes, returning isError on invalid domains; generate RSA DKIM keys on your mail host, and merge output with any existing v=spf1 record since two SPF TXT records fail RFC 7208.',
-      '- domain & dmarcReportEmail: strips https:// schemes/paths and defaults blank dmarcReportEmail to dmarc@<domain>.',
-      '- provider, customSpfInclude & dmarcPolicy: maps google_workspace to _spf.google.com, microsoft_365 to spf.protection.outlook.com, and custom_smtp to no base host, which requires customSpfInclude; advance dmarcPolicy from none to quarantine to reject.',
+      '- Behavior: offline string generation in <5ms with no auth, no rate limits, no DNS lookups, and no registrar writes.',
+      '- Output: always 2 TXT records to publish yourself: SPF at host "@" ("v=spf1 <includes> ~all") and DMARC at host "_dmarc" (p=<dmarcPolicy>, rua, pct=100, relaxed alignment). No DKIM key is generated; dkimNextStep gives the provider steps.',
+      '- Publishing: merge the SPF value into any existing v=spf1 record, since two SPF TXT records fail RFC 7208.',
+      '- domain: record hosts are relative to this hostname, so pass the exact sending domain or subdomain. https:// schemes and paths are stripped; "@" emails and non-punycode IDNs return isError.',
+      '- provider: sets the base SPF include (_spf.google.com, spf.protection.outlook.com, or none for custom_smtp) and which DKIM steps are returned.',
+      '- customSpfInclude: appends one include hostname, with or without the "include:" prefix; ip4: mechanisms or multiple hosts return isError. With custom_smtp and no customSpfInclude the SPF value is "v=spf1 ~all", which authorizes no sender.',
+      '- dmarcPolicy: on a domain that already sends mail, start at none and tighten once rua reports show aligned SPF or DKIM.',
+      '- dmarcReportEmail: blank or "@"-less values become dmarc@<domain>, so create that mailbox. An address on another domain needs that domain to publish a <domain>._report._dmarc TXT authorization.',
     ].join('\n'),
     annotations: {
       title: 'Generate SPF & DMARC DNS Records',
@@ -1354,8 +1371,11 @@ export const TOOLS = [
     title: 'Check Sending IP Reputation',
     description: [
       'Check a sending IPv4 against 4 DNSBLs (Spamhaus ZEN, SpamCop, Barracuda, UCEPROTECT L1) and Forward-Confirmed Reverse DNS (PTR -> A). Use for SMTP IPv4s; use check_domain_blacklist for domains, check_draft_links for draft URLs, or audit_domain_dns for DNS auth.',
-      '- Behavior: parallel live DNS lookups in 0.2-2s with no auth or retries; 1+ hit sets LISTED, 0 hits without matching PTR->A sets WARN_MISSING_FCRDNS, and resolver caps or timeouts record inconclusive_resolver_limit or lookup_error.',
-      '- Parameters: pass the SMTP egress IPv4 from a Received header, not the web-host A record; trims whitespace and rejects private IPs, IPv6, hostnames, or CIDR/ports with isError.',
+      '- Behavior: parallel live DNS lookups in 0.2-2s with no auth, no internal retries, and no result cache. Every call re-queries, so a delisting appears once the blocklist DNS TTL expires.',
+      '- Verdict: LISTED on 1+ confirmed hit (pause sends from this IP and request delisting); WARN_MISSING_FCRDNS on 0 hits when no PTR hostname resolves back to the IP, where a failed PTR lookup counts as missing; otherwise CLEAN.',
+      '- Partial failures: never thrown. Each zone reports its own checks[].status and raw return codes, and inconclusiveCount > 0 means the verdict covers only the zones that answered. Do not retry inconclusive_resolver_limit (the blocklist refused a public or over-quota resolver); retry lookup_error once after a few seconds.',
+      '- ip: one dotted-quad IPv4 per call, the SMTP egress address from a Received header of a test send rather than the web-host A record. Google Workspace and Microsoft 365 send from rotating shared pools, so this check fits dedicated or custom-SMTP IPs.',
+      '- ip validation: whitespace is trimmed; private, loopback, and link-local ranges, IPv6, hostnames, CIDR, and ports return isError before any DNS query.',
     ].join('\n'),
     annotations: { title: 'Check Sending IP Reputation', readOnlyHint: true, idempotentHint: true, destructiveHint: false, openWorldHint: true },
     inputSchema: {
@@ -1375,6 +1395,7 @@ export const TOOLS = [
         ip: { type: 'string', description: 'Validated public IPv4 address queried.' },
         verdict: { type: 'string', enum: ['CLEAN', 'WARN_MISSING_FCRDNS', 'LISTED'], description: 'LISTED on 1+ DNSBL hit; WARN_MISSING_FCRDNS when clean but PTR->A fails; CLEAN when unblocked with valid FCrDNS.' },
         listedCount: { type: 'number', description: 'Number of IP DNSBL zones confirming a listing (0-4).' },
+        inconclusiveCount: { type: 'number', description: 'Number of IP DNSBL zones that could not be verified (inconclusive_resolver_limit or lookup_error); the verdict is partial when above 0.' },
         ptrHostnames: { type: 'array', items: { type: 'string' }, description: 'Reverse-DNS PTR hostnames returned for this IP.' },
         fcrdnsValid: { type: 'boolean', description: 'True when at least one PTR hostname resolves forward back to this IP.' },
         checks: {
@@ -1386,6 +1407,8 @@ export const TOOLS = [
               list: { type: 'string', description: 'DNSBL display name.' },
               zone: { type: 'string', description: 'Queried IP DNSBL zone.' },
               status: { type: 'string', enum: ['clean', 'listed', 'inconclusive_resolver_limit', 'lookup_error'], description: 'Zone lookup outcome.' },
+              codes: { type: 'array', items: { type: 'string' }, description: 'Raw 127.x.x.x return codes from the zone (present on listed and inconclusive_resolver_limit).' },
+              error: { type: 'string', description: 'DNS error code such as ETIMEOUT or ESERVFAIL (present on lookup_error).' },
             },
           },
         },
@@ -1630,7 +1653,7 @@ export async function handleJsonRpc(msg) {
         capabilities: { tools: {}, prompts: {}, resources: {} },
         serverInfo: {
           name: 'cold-email-lint-mcp',
-          version: '1.18.0',
+          version: '1.19.0',
         },
         instructions:
           'Use cold-email-lint-mcp for end-to-end B2B cold email pre-send deliverability auditing, remediation, capacity planning, and outbound unit-economics analysis. Workflow: (1) audit_domain_dns + check_domain_blacklist + check_ip_reputation on sending domains and IPs, (2) generate_dns_records to fix missing SPF/DMARC and plan_warmup_schedule to size mailboxes and ramp volume safely, (3) verify_email_address (single) or verify_email_list (batches up to 100) on prospect lists, (4) validate_spintax_and_merge_tags on raw templates -> lint_cold_email + check_draft_links -> clean_cold_email_draft -> check_template_fingerprinting on rendered batches, and (5) calculate_cold_email_tco or score_outbound_vendor_rfp for stack comparisons.',

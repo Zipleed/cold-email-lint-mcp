@@ -111,9 +111,12 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
     { jsonrpc: '2.0', id: 17, method: 'tools/call', params: { name: 'check_ip_reputation', arguments: { ip: '192.168.1.1' } } },
     { jsonrpc: '2.0', id: 18, method: 'tools/call', params: { name: 'check_draft_links', arguments: { draft: 'Hi Sam, see https://bit.ly/demo-link and http://example.com?utm_source=cold', checkDnsbl: false } } },
     { jsonrpc: '2.0', id: 19, method: 'tools/call', params: { name: 'check_domain_blacklist', arguments: { domain: 'https://203.0.113.10./path' } } },
+    { jsonrpc: '2.0', id: 20, method: 'tools/call', params: { name: 'check_ip_reputation', arguments: { ip: ' 192.0.2.1 ' } } },
+    { jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'generate_dns_records', arguments: { domain: 'outreach-acme.com', provider: 'custom_smtp', customSpfInclude: 'ip4:203.0.113.10' } } },
+    { jsonrpc: '2.0', id: 22, method: 'tools/call', params: { name: 'generate_dns_records', arguments: { domain: 'outreach-acme.com', provider: 'custom_smtp', customSpfInclude: 'include:_spf.Example.net' } } },
   ]);
 
-  assert.equal(responses.length, 19);
+  assert.equal(responses.length, 22);
   const byId = Object.fromEntries(responses.map((r) => [r.id, r]));
 
   // 1. initialize
@@ -231,4 +234,16 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
   // 19. check_domain_blacklist (IPv4 literal rejected before any DNS query)
   assert.equal(byId[19].result.isError, true);
   assert.ok(JSON.parse(byId[19].result.content[0].text).error.includes('check_ip_reputation'));
+
+  // 20. check_ip_reputation (public IP: whitespace trimmed, partial failures counted)
+  const ipRes = JSON.parse(byId[20].result.content[0].text);
+  assert.equal(ipRes.ip, '192.0.2.1');
+  assert.equal(ipRes.checks.length, 4);
+  assert.equal(ipRes.inconclusiveCount, ipRes.checks.filter((c) => !['clean', 'listed'].includes(c.status)).length);
+
+  // 21–22. generate_dns_records (customSpfInclude must be one hostname)
+  assert.equal(byId[21].result.isError, true);
+  assert.ok(JSON.parse(byId[21].result.content[0].text).error.includes('customSpfInclude'));
+  const customSpf = JSON.parse(byId[22].result.content[0].text);
+  assert.equal(customSpf.records[0].value, 'v=spf1 include:_spf.example.net ~all');
 });
