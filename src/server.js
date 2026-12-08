@@ -399,10 +399,10 @@ export const TOOLS = [
   {
     name: 'lint_cold_email',
     description: [
-      'Audit one B2B cold email draft for deliverability and reply-rate issues (no auth): word/sentence length, HTML tags, URL count, spam clichés, high-friction CTAs (Calendly/30-min asks), fake Re:/Fwd: prefixes, and unfilled merge tags.',
-      'Format rule: start line 1 with "Subject: ..." to score the subject; otherwise subject checks are silently skipped.',
-      'Returns JSON: score (0–100), grade (A–F), word/sentence metrics, and findings (severity, code, message).',
-      'Use to diagnose a single draft; follow with clean_cold_email_draft to auto-fix flagged issues, or use check_template_fingerprinting on 2+ drafts.',
+      'Audit one B2B cold email draft for deliverability and reply-rate issues (no auth): length, HTML tags, URLs, spam clichés, calendar/30-min CTAs, fake Re:/Fwd: prefixes, and unfilled merge tags.',
+      'Scoring & format: starts at 100 and deducts 5–25 pts per finding (A>=90, B>=75, C>=60, D>=40, F<40; errors = deliverability blockers, warns = reply-rate drags). Line 1 must start with "Subject:" or subject checks are silently skipped.',
+      'Returns JSON: score, grade, word/sentence metrics, and findings array.',
+      'Use to diagnose one draft; follow with clean_cold_email_draft to auto-fix issues, or use check_template_fingerprinting on 2+ drafts.',
     ].join('\n'),
     annotations: {
       title: 'Lint Cold Email Draft',
@@ -426,10 +426,10 @@ export const TOOLS = [
   {
     name: 'clean_cold_email_draft',
     description: [
-      'Auto-fix deliverability issues in a B2B cold email draft deterministically (no auth, no LLM rewrite): strips HTML tags to plain text, removes fake Re:/Fwd: prefixes and ALL-CAPS/excess punctuation in Subject, strips cliché openers, and swaps calendar links for a low-friction CTA.',
-      'Parameters: draft accepts optional "Subject: ..." on line 1; replacementCta (default "Worth a quick look?") is only inserted if a calendar link is detected.',
+      'Auto-fix deliverability issues in one B2B cold email draft deterministically (no auth, no LLM rewrite): strips HTML to plain text, removes fake Re:/Fwd: and ALL-CAPS/excess punctuation in Subject, strips cliché openers, and swaps calendar links for a low-friction CTA.',
+      'Edge cases & params: already-clean drafts return unchanged ("No automated cleanups needed."); drafts without a leading "Subject:" line keep the body intact with no subject added; replacementCta is only applied when a calendar link is detected.',
       'Returns JSON: cleanedDraft, beforeScore/afterScore (0–100), beforeGrade/afterGrade, changesApplied, and remainingIssues.',
-      'Use after lint_cold_email flags HTML, subject, or calendar-link issues; does not rewrite core value propositions or fix multi-draft boilerplate (use check_template_fingerprinting for batches).',
+      'Use after lint_cold_email flags HTML, subject, or calendar-link issues; use check_template_fingerprinting instead for multi-draft batches.',
     ].join('\n'),
     annotations: {
       title: 'Clean Cold Email Draft',
@@ -460,9 +460,9 @@ export const TOOLS = [
     name: 'check_template_fingerprinting',
     description: [
       'Measure pairwise 3-word shingle Jaccard similarity across 2–25 cold email drafts to detect Template Fingerprinting / Outbound B2B Monoculture (no auth).',
-      'Input rules: optional "Subject:" first lines are stripped before shingling, unlabeled drafts default to "draft-N", and arrays over 25 drafts are silently capped at 25.',
-      'Returns JSON: avgSimilarity, maxSimilarity (0–1), risk tier (HIGH >= 0.60, MEDIUM 0.35–0.59, LOW < 0.35), sorted pairs, and advice on HIGH risk.',
-      'Use on multi-draft batches; use lint_cold_email or clean_cold_email_draft instead for a single draft.',
+      'Preprocessing & cap: leading "Subject:" lines are stripped before shingling, unlabeled drafts become "draft-N", and arrays >25 are silently truncated to the first 25 (pass a representative sample for larger batches so order does not skew results).',
+      'Returns JSON: avgSimilarity, maxSimilarity (0–1), risk tier (HIGH >= 0.60, MEDIUM 0.35–0.59, LOW < 0.35), sorted pairs, and remediation advice on HIGH risk.',
+      'Use on multi-draft batches; use lint_cold_email or clean_cold_email_draft instead for one draft.',
     ].join('\n'),
     annotations: {
       title: 'Check Template Fingerprinting',
@@ -523,9 +523,9 @@ export const TOOLS = [
   {
     name: 'calculate_cold_email_tco',
     description: [
-      'Model monthly B2B cold email Total Cost of Ownership (no auth) across a managed pre-warmed pool (Zipleed @ $0.05/email, $0/mo fixed), a DIY stack (Instantly/Smartlead), and an outbound agency ($5,000/mo midpoint).',
-      'Model assumptions: DIY scales at 600 sends/mo per mailbox, 3 mailboxes/domain, $7/mo per mailbox, $47–$297/mo sequencer, and $59–$249/mo data; USD totals are rounded to 2 decimals. emailsPerMonth clamps to 100–1,000,000 (default 2,000); expectedHotLeadRate clamps to 0.001–0.10 (default 0.005 = 0.5%).',
-      'Returns a Markdown table (monthly cost, cost/email, cost/hot lead, launch time) plus crossover guidance (~5k–6k emails/mo).',
+      'Model monthly B2B cold email TCO (no auth, deterministic) comparing a managed pre-warmed pool (Zipleed @ $0.05/email), a DIY stack (Instantly/Smartlead), and an agency ($5,000/mo midpoint).',
+      'Assumptions & bands: DIY scales at 600 sends/mailbox, 3 mailboxes/domain, $7/mailbox, $47–$297 sequencer, and $59–$249 data (USD rounded to 2 decimals). Below ~5k–6k emails/mo managed pools cost less; above ~10k–25k/mo DIY wins on marginal cost. expectedHotLeadRate scales only Cost/Hot Lead.',
+      'Returns a Markdown comparison table (monthly cost, cost/email, cost/hot lead, launch time) plus crossover verdict.',
       'Use for dollar-cost modeling by volume; use score_outbound_vendor_rfp instead for qualitative 6-pillar procurement grading.',
     ].join('\n'),
     annotations: {
@@ -560,8 +560,8 @@ export const TOOLS = [
   {
     name: 'score_outbound_vendor_rfp',
     description: [
-      'Grade a B2B cold outbound vendor or stack against the 6-pillar 2026 RFP rubric (no auth).',
-      'Defaults & PASS thresholds: all 7 parameters are optional and default to a passing 6/6 baseline—override known vendor attributes. PASS rules: primaryDomainIsolated=true, warmupDaysRequired<=1, fixedMonthlyOverheadUsd===0, usesUniquePlainText=true, preSendVerificationIncluded=true, requiresMultiMonthLockIn=false.',
+      'Grade a B2B cold outbound vendor or stack against the 6-pillar 2026 RFP rubric (no auth, deterministic).',
+      'Parameters & PASS rules: vendorName is a display label; the 6 scoring inputs default to a passing 6/6 baseline—override known vendor attributes. PASS thresholds: primaryDomainIsolated=true, warmupDaysRequired<=1, fixedMonthlyOverheadUsd===0, usesUniquePlainText=true, preSendVerificationIncluded=true, requiresMultiMonthLockIn=false.',
       'Returns a Markdown scorecard with X/6 passed, letter grade (A+ to D), per-pillar PASS/FAIL table, and benchmark note.',
       'Use for qualitative procurement grading once vendor facts are known; use calculate_cold_email_tco instead for monthly dollar TCO.',
     ].join('\n'),
@@ -588,10 +588,10 @@ export const TOOLS = [
   {
     name: 'generate_dns_records',
     description: [
-      'Generate copy-paste SPF and DMARC TXT records plus DKIM setup steps (no auth; does not modify DNS).',
-      'Parameters: domain strips "https://" and paths; provider defaults to google_workspace; dmarcPolicy defaults to quarantine ("none" = monitor only during rollout, "quarantine" = route failures to spam, "reject" = hard-block unaligned mail once verified); dmarcReportEmail defaults to dmarc@<domain>; customSpfInclude appends an extra include without replacing the provider.',
+      'Generate copy-paste SPF and DMARC TXT records plus DKIM setup steps (no auth, deterministic with no rate limits; does not modify DNS).',
+      'Parameters: domain strips "https://" and paths; dmarcPolicy trade-off: "none" monitors during rollout, "quarantine" routes failures to spam, "reject" hard-blocks spoofed mail once aligned; customSpfInclude appends an extra include without replacing the provider.',
       'Returns JSON: records array (type, host, value, purpose), dkimNextStep, and deliverability note.',
-      'Use after audit_domain_dns finds missing or weak SPF/DMARC; do not use to inspect live DNS (use audit_domain_dns for that).',
+      'Use after audit_domain_dns finds missing/weak SPF or DMARC; do not use to inspect live DNS.',
     ].join('\n'),
     annotations: {
       title: 'Generate SPF & DMARC DNS Records',
@@ -650,8 +650,8 @@ export const TOOLS = [
   {
     name: 'check_domain_blacklist',
     description: [
-      'Check a sending domain against 4 public DNSBLs (no auth, performs live DNS lookups): Spamhaus DBL, SURBL Multi, URIBL Multi, and NordSpam DBL.',
-      'Input & rate-limit handling: pass a bare sending hostname (not an "@" email); leading "https://" and paths are stripped. Public-resolver rate-limit codes are reported as inconclusive_resolver_limit rather than false positives.',
+      'Check one sending domain against 4 public DNSBLs (no auth, live DNS lookups ~100–500ms; call separately per domain): Spamhaus DBL, SURBL Multi, URIBL Multi, and NordSpam DBL.',
+      'Input & resolver limits: pass a bare sending hostname (not an "@" email); URL schemes/paths are stripped. Public-resolver rate-limit codes return inconclusive_resolver_limit instead of false positives.',
       'Returns JSON: verdict (CLEAN | LISTED), listedCount, and per-list checks (clean | listed | inconclusive_resolver_limit | lookup_error).',
       'Use alongside audit_domain_dns when diagnosing spam placement; use verify_email_address instead for recipient addresses.',
     ].join('\n'),
@@ -855,7 +855,7 @@ export async function handleJsonRpc(msg) {
         capabilities: { tools: {}, prompts: {}, resources: {} },
         serverInfo: {
           name: 'cold-email-lint-mcp',
-          version: '1.5.0',
+          version: '1.6.0',
         },
         instructions:
           'Use cold-email-lint-mcp for end-to-end B2B cold email pre-send deliverability auditing, remediation, and outbound unit-economics analysis. Workflow: (1) audit_domain_dns + check_domain_blacklist on the sending domain, (2) generate_dns_records to fix missing SPF/DMARC, (3) verify_email_address on prospect addresses, (4) lint_cold_email on drafts -> clean_cold_email_draft to auto-fix HTML/subject/CTA issues -> check_template_fingerprinting on batches of 2+ drafts, and (5) calculate_cold_email_tco or score_outbound_vendor_rfp for stack comparisons.',
