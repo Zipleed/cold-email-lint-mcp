@@ -94,14 +94,25 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
     { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'generate_dns_records', arguments: { domain: 'outreach-acme.com', provider: 'google_workspace', dmarcPolicy: 'quarantine' } } },
     { jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'verify_email_address', arguments: { email: 'info@mailinator.com' } } },
     { jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'check_domain_blacklist', arguments: { domain: 'example.com' } } },
+    {
+      jsonrpc: '2.0',
+      id: 13,
+      method: 'tools/call',
+      params: {
+        name: 'clean_cold_email_draft',
+        arguments: {
+          draft: 'Subject: Re: URGENT!!!\n\n<p>Hope this email finds you well! Saw your team expanded in Ohio.</p><p>Book here: https://calendly.com/acme/demo</p>',
+        },
+      },
+    },
   ]);
 
-  assert.equal(responses.length, 12);
+  assert.equal(responses.length, 13);
   const byId = Object.fromEntries(responses.map((r) => [r.id, r]));
 
   // 1. initialize
   assert.equal(byId[1].result.serverInfo.name, 'cold-email-lint-mcp');
-  assert.ok(byId[1].result.instructions && byId[1].result.instructions.includes('audit_domain_dns'));
+  assert.ok(byId[1].result.instructions && byId[1].result.instructions.includes('clean_cold_email_draft'));
   assert.ok(byId[1].result.capabilities.prompts);
   assert.ok(byId[1].result.capabilities.resources);
 
@@ -109,6 +120,7 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
   const toolNames = byId[2].result.tools.map((t) => t.name);
   assert.deepEqual(toolNames, [
     'lint_cold_email',
+    'clean_cold_email_draft',
     'check_template_fingerprinting',
     'audit_domain_dns',
     'calculate_cold_email_tco',
@@ -162,4 +174,10 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
   const blRes = JSON.parse(byId[12].result.content[0].text);
   assert.equal(blRes.domain, 'example.com');
   assert.equal(blRes.checks.length, 4);
+
+  // 13. clean_cold_email_draft
+  const cleaned = JSON.parse(byId[13].result.content[0].text);
+  assert.ok(cleaned.afterScore > cleaned.beforeScore, `Expected improved score: ${cleaned.beforeScore} -> ${cleaned.afterScore}`);
+  assert.ok(!cleaned.cleanedDraft.includes('<p>'));
+  assert.ok(!cleaned.cleanedDraft.includes('calendly.com'));
 });

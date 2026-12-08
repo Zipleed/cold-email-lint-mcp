@@ -36,6 +36,7 @@ Add this to your MCP config (`claude_desktop_config.json`, `.cursor/mcp.json`, o
 | Tool | What It Does |
 | :--- | :--- |
 | **`lint_cold_email`** | Audits a draft (`Subject:` + body) for word/sentence count, HTML tags, link density, 22+ spam clichés, high-friction CTAs (Calendly / 30-min demo), and unfilled merge tags. Returns a `0–100` score and grade. |
+| **`clean_cold_email_draft`** | Deterministically auto-fixes flagged cold email drafts (strips HTML to plain text, removes fake `Re:`/`Fwd:` and ALL CAPS, strips cliché openers, swaps calendar links for a low-friction CTA) and returns before/after scores. |
 | **`check_template_fingerprinting`** | Computes pairwise 3-shingle Jaccard similarity across 2+ drafts to flag [Template Fingerprinting](https://zipleed.com/glossary/template-fingerprinting) / [Outbound B2B Monoculture](https://zipleed.com/glossary/outbound-monoculture). |
 | **`audit_domain_dns`** | Performs live DNS lookups (`MX`, `SPF`, `DMARC`, common `DKIM` selectors) on any sending domain. |
 | **`calculate_cold_email_tco`** | Models monthly Total Cost of Ownership (TCO), cost per email, and cost per hot lead across DIY multi-inbox stacks (Instantly/Smartlead + domains + mailboxes + data), managed pre-warmed pools ([Zipleed](https://zipleed.com) at `$0.05/email`), and retainer agencies (`$3k–$8k/mo`). |
