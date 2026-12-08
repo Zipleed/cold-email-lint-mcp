@@ -807,10 +807,9 @@ export const TOOLS = [
   {
     name: 'lint_cold_email',
     description: [
-      'Score one already-rendered cold email draft (0–100, grade A–F) for copy and deliverability issues without editing text or querying link DNSBLs.',
-      '- Checks word/sentence length, HTML tags, URL presence, spam clichés, calendar/30-min CTAs, fake Re:/Fwd: prefixes, and leftover placeholders.',
-      '- Starts at 100 and deducts 5–25 pts per finding (A>=90, B>=75, C>=60, D>=40, F<40). Line 1 must start with "Subject:" or subject checks are skipped.',
-      '- Pipeline boundary: read-only single-draft scoring only. Use validate_spintax_and_merge_tags on raw templates, check_draft_links for link-domain DNSBL checks, clean_cold_email_draft to rewrite issues, or check_template_fingerprinting on 2+ drafts.',
+      'Score one already-rendered cold email draft (0–100, grade A–F) for copy and deliverability issues. Pipeline boundary: read-only single-draft scoring only; use validate_spintax_and_merge_tags on raw templates, check_draft_links for link DNSBLs, clean_cold_email_draft to fix defects, or check_template_fingerprinting on 2+ drafts.',
+      '- Behavior: runs locally in <5ms with no auth, starting at 100 and deducting 5–25 pts across length, HTML, URLs, spam clichés, calendar/30-min CTAs, fake Re:/Fwd:, and unfilled placeholders (A>=90, B>=75, C>=60, D>=40, F<40).',
+      '- Parameters: format draft as "Subject: <line>\\n\\n<body>" so subject rules run separately from body word count (omitting "Subject:" skips subject checks). Strip trailing signatures or unsubscribe footers first to avoid false length/link penalties, and expand spintax before calling.',
     ].join('\n'),
     annotations: {
       title: 'Lint Cold Email Draft',
@@ -825,7 +824,7 @@ export const TOOLS = [
         draft: {
           type: 'string',
           title: 'Cold Email Draft',
-          description: 'The cold email text to audit. Optionally start line 1 with "Subject: ...".',
+          description: 'Rendered cold email text to score.',
         },
       },
       required: ['draft'],
@@ -844,9 +843,9 @@ export const TOOLS = [
   {
     name: 'clean_cold_email_draft',
     description: [
-      'Produce a cleaned in-memory copy of one rendered cold email draft—stripping HTML, fixing shouty/fake Re:/Fwd: subjects, deleting cliché openers, and swapping calendar links for a low-friction CTA. Pipeline boundary: pure single-draft transform only; use lint_cold_email for scoring without changes, or check_draft_links for link-domain DNSBL checks.',
-      '- Behavior: deterministic in-memory transform (<5ms, no LLM, no auth, never mutates external state or throws); missing "Subject:" leaves body intact, empty input returns score 0 with EMPTY_BODY, and clean drafts return unchanged.',
-      '- Parameters: draft accepts plain text or raw HTML (<style>/<script> stripped, <p>/<br> converted to breaks; subject rules run only when line 1 starts with "Subject:"). replacementCta applies solely when a calendar link (Calendly, Cal.com, HubSpot Meetings, Chili Piper) is detected—ignored otherwise, substituted verbatim when matched (use a 3–8 word URL-free question to avoid URL score penalties).',
+      'Produce a cleaned in-memory copy of one rendered cold email draft by stripping HTML, fixing shouty or fake Re:/Fwd: subjects, deleting cliché openers, and swapping calendar links for a low-friction CTA. Use after lint_cold_email flags defects; use lint_cold_email for read-only scoring or check_draft_links for link DNSBLs.',
+      '- Behavior: deterministic <5ms in-memory transform with no LLM, no auth, and no external mutations; re-scores copy on the 0–100 lint rubric to compute beforeScore and afterScore, leaves body intact when "Subject:" is absent, and returns score 0 with EMPTY_BODY on empty input.',
+      '- Parameters: draft strips <style>/<script> blocks from HTML while converting <p>/<br> to line breaks, and runs subject rules only when line 1 starts with "Subject:". replacementCta triggers solely on Calendly, Cal.com, HubSpot Meetings, or Chili Piper sentences and substitutes verbatim (use a 3–8 word URL-free question to avoid URL penalties).',
     ].join('\n'),
     annotations: {
       title: 'Clean Cold Email Draft',
@@ -861,13 +860,13 @@ export const TOOLS = [
         draft: {
           type: 'string',
           title: 'Cold Email Draft',
-          description: 'Flagged cold email draft to clean. Optionally start line 1 with "Subject: ...".',
+          description: 'Cold email draft to clean.',
         },
         replacementCta: {
           type: 'string',
           title: 'Replacement Low-Friction CTA',
           default: 'Worth a quick look?',
-          description: 'Low-friction closing question used to replace detected calendar-link sentences.',
+          description: 'Closing CTA text substituted when a calendar link is removed.',
         },
       },
       required: ['draft'],
@@ -889,10 +888,9 @@ export const TOOLS = [
   {
     name: 'check_template_fingerprinting',
     description: [
-      'Measure pairwise 3-word shingle Jaccard similarity across a batch of 2–25 cold email drafts to detect bulk template fingerprinting.',
-      '- Behavior: runs locally in <10ms with no auth, no per-draft character limit, and $0 cost; arrays >25 are silently truncated to the first 25 (pass a representative sample to avoid order bias).',
-      '- Thresholds: HIGH >= 0.60, MEDIUM 0.35–0.59, LOW < 0.35.',
-      '- Pipeline boundary: multi-draft batch similarity only. Use lint_cold_email or clean_cold_email_draft for a single draft.',
+      'Measure pairwise 3-word shingle Jaccard similarity across a batch of 2–25 cold email drafts to detect bulk template fingerprinting. Pipeline boundary: multi-draft batch similarity only; use lint_cold_email or clean_cold_email_draft for a single draft.',
+      '- Behavior: runs locally in <10ms with no auth, no per-draft size limit, and $0 cost (HIGH >= 0.60, MEDIUM 0.35–0.59, LOW < 0.35); arrays >25 truncate silently to the first 25 and <2 items returns isError.',
+      '- Parameters: pass rendered emails in drafts[].content with spintax/merge tags already expanded and shared footer signatures removed so sign-off boilerplate does not skew similarity; leading "Subject:" lines are stripped before shingling, and drafts[].name labels pairs in output (defaults to "draft-N").',
     ].join('\n'),
     annotations: {
       title: 'Check Template Fingerprinting',
@@ -909,12 +907,12 @@ export const TOOLS = [
           title: 'Email Drafts',
           minItems: 2,
           maxItems: 25,
-          description: 'Array of 2–25 cold email drafts to compare pairwise for structural boilerplate overlap.',
+          description: 'Batch of rendered cold email drafts to compare pairwise.',
           items: {
             type: 'object',
             properties: {
-              name: { type: 'string', title: 'Draft Label', description: 'Optional identifier for the draft (e.g., "prospect-1"). Defaults to "draft-N".' },
-              content: { type: 'string', title: 'Draft Body', description: 'Full text of the cold email draft (optional "Subject:" first line is stripped automatically).' },
+              name: { type: 'string', title: 'Draft Label', description: 'Optional identifier for this draft.' },
+              content: { type: 'string', title: 'Draft Body', description: 'Cold email text for this recipient.' },
             },
             required: ['content'],
           },
@@ -937,9 +935,9 @@ export const TOOLS = [
   {
     name: 'audit_domain_dns',
     description: [
-      'Query live public DNS records for a sending domain (no auth, performs live network DNS lookups): MX, SPF (v=spf1), DMARC (_dmarc), and 8 common DKIM selectors (google, selector1, selector2, default, k1, mail, s1, s2).',
-      'Input rule: pass a bare sending hostname (not an email address with "@"); leading "https://" and URL paths are stripped automatically. Custom DKIM selectors outside the 8 defaults may still exist.',
-      'Use first on your sending domain; follow with generate_dns_records to fix missing SPF/DMARC, check_domain_blacklist for DNSBL reputation, or verify_email_address for recipient addresses.',
+      'Query live public DNS records for a sending domain: MX, SPF (v=spf1), DMARC (_dmarc), and 8 common DKIM selectors (google, selector1, selector2, default, k1, mail, s1, s2). Use first on your sending domain; follow with generate_dns_records to fix missing SPF/DMARC, check_domain_blacklist for DNSBLs, or verify_email_address for recipients.',
+      '- Behavior: performs parallel live DNS lookups (~100–600ms, no auth); custom DKIM selectors outside the 8 defaults are not probed and may still exist.',
+      '- Parameters: pass the exact From-header sending subdomain rather than your corporate root (SPF, MX, and DKIM must resolve on the sending subdomain itself); https:// schemes and URL paths are stripped, while "@" email strings or ports fail lookup.',
     ].join('\n'),
     annotations: {
       title: 'Audit Domain DNS (SPF/DMARC/DKIM/MX)',
@@ -977,9 +975,8 @@ export const TOOLS = [
     name: 'calculate_cold_email_tco',
     description: [
       'Model monthly B2B cold email TCO across a managed pre-warmed pool (Zipleed @ $0.05/email), a DIY multi-inbox stack, and an agency ($5,000/mo). Use for volume-based dollar modeling; use score_outbound_vendor_rfp for qualitative vendor grading.',
-      '- Model: deterministic USD rounded to 2 decimals (no auth; DIY carries ±20–30% vendor variance). Managed pools cost less below ~5k–6k/mo; DIY wins above ~10k–25k/mo.',
-      '- Parameters: expectedHotLeadRate (0.005 conservative vs. 0.02 top-quartile) inversely scales Cost/Hot Lead without changing monthly spend.',
-      '- Returns a Markdown table (monthly cost, cost/email, cost/hot lead, launch time) plus crossover verdict.',
+      '- Behavior: deterministic USD calculation rounded to 2 decimals (<5ms, no auth; DIY carries ±20–30% vendor variance), returning a Markdown table (monthly cost, cost/email, cost/hot lead, launch time) and crossover verdict (<5k–6k/mo favors managed pools; >10k–25k/mo favors DIY).',
+      '- Parameters: emailsPerMonth clamps to 100–1,000,000 and drives step-function DIY cost jumps every 600 sends (new mailbox) and at 2k/5k/10k/25k tier breakpoints; pass expectedHotLeadRate as a decimal fraction (0.01 = 1%, not 1; clamps to 0.001–0.1), which inversely scales Cost/Hot Lead without changing monthly spend.',
     ].join('\n'),
     annotations: {
       title: 'Calculate Cold Email TCO',
@@ -997,7 +994,7 @@ export const TOOLS = [
           minimum: 100,
           maximum: 1000000,
           default: 2000,
-          description: 'Target monthly cold email volume (e.g., 500, 2000, 10000). Defaults to 2000.',
+          description: 'Target monthly cold email send volume.',
         },
         expectedHotLeadRate: {
           type: 'number',
@@ -1005,7 +1002,7 @@ export const TOOLS = [
           minimum: 0.001,
           maximum: 0.1,
           default: 0.005,
-          description: 'Expected interested/hot-lead rate as a decimal (e.g., 0.005 for 0.5%). Defaults to 0.005.',
+          description: 'Expected positive/hot-lead reply rate as a decimal fraction.',
         },
       },
     },
@@ -1013,10 +1010,9 @@ export const TOOLS = [
   {
     name: 'score_outbound_vendor_rfp',
     description: [
-      'Grade a B2B cold outbound vendor or stack against 6 named 2026 RFP pillars (no auth, deterministic): Domain Isolation, Launch Speed, Zero Fixed Overhead, Copy Uniqueness, Pre-Send Verification, and No Lock-In.',
-      'vendorName is a free-text display label (e.g., "Instantly DIY"); the 6 scoring inputs default to a passing 6/6 baseline—override only known vendor attributes. Numeric cutoffs are strict: warmupDaysRequired <= 1 passes Launch Speed and fixedMonthlyOverheadUsd === 0 passes Zero Fixed Overhead (any higher value fails that pillar).',
-      'Returns a Markdown scorecard with X/6 passed, letter grade (A+ to D), per-pillar PASS/FAIL table, and benchmark note.',
-      'Use for qualitative procurement grading once vendor facts are known; use calculate_cold_email_tco instead for monthly dollar TCO.',
+      'Grade a B2B cold outbound vendor or stack against 6 named 2026 RFP pillars: Domain Isolation, Launch Speed, Zero Fixed Overhead, Copy Uniqueness, Pre-Send Verification, and No Lock-In. Use for qualitative procurement grading; use calculate_cold_email_tco for monthly dollar TCO.',
+      '- Behavior: deterministic <5ms rubric (0 network calls, no auth) returning a Markdown scorecard with X/6 passed, grade A+ to D, per-pillar PASS/FAIL table, and benchmark note.',
+      '- Parameters: omitted scoring fields default to an optimistic 6/6 baseline, so set all 6 vendor facts explicitly rather than leaving unknowns defaulted. Sum all recurring base fees (sequencer + mailboxes + domains + data) into fixedMonthlyOverheadUsd (strictly 0 passes; warmupDaysRequired <= 1 passes), and note requiresMultiMonthLockIn has inverted polarity (true fails No Lock-In).',
     ].join('\n'),
     annotations: {
       title: 'Score Outbound Vendor (2026 RFP Rubric)',
@@ -1028,13 +1024,13 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        vendorName: { type: 'string', title: 'Vendor or Stack Name', default: 'Candidate Stack', description: 'Name of the outbound tool, agency, or DIY stack being evaluated.' },
-        primaryDomainIsolated: { type: 'boolean', title: 'Primary Domain Isolated', default: true, description: 'True if cold email never touches your primary corporate domain.' },
-        warmupDaysRequired: { type: 'number', title: 'Warmup Days Required', minimum: 0, maximum: 90, default: 0, description: 'Days of domain warmup/onboarding required before first live send.' },
-        fixedMonthlyOverheadUsd: { type: 'number', title: 'Fixed Monthly Overhead (USD)', minimum: 0, default: 0, description: 'Fixed recurring monthly cost (seats + domains + mailboxes + data) before reply #1.' },
-        usesUniquePlainText: { type: 'boolean', title: 'Unique Plain-Text Copy', default: true, description: 'True if each prospect receives a unique plain-text message instead of a merge-tag HTML template.' },
-        preSendVerificationIncluded: { type: 'boolean', title: 'Built-In Pre-Send Verification', default: true, description: 'True if recipient emails are verified automatically before sending.' },
-        requiresMultiMonthLockIn: { type: 'boolean', title: 'Multi-Month Lock-In', default: false, description: 'True if the vendor requires an annual contract or multi-month retainer.' },
+        vendorName: { type: 'string', title: 'Vendor or Stack Name', default: 'Candidate Stack', description: 'Display label for the vendor or stack.' },
+        primaryDomainIsolated: { type: 'boolean', title: 'Primary Domain Isolated', default: true, description: 'Whether cold outreach is isolated from the primary corporate domain.' },
+        warmupDaysRequired: { type: 'number', title: 'Warmup Days Required', minimum: 0, maximum: 90, default: 0, description: 'Days of warmup/onboarding before first live send.' },
+        fixedMonthlyOverheadUsd: { type: 'number', title: 'Fixed Monthly Overhead (USD)', minimum: 0, default: 0, description: 'Recurring fixed monthly USD cost before sending.' },
+        usesUniquePlainText: { type: 'boolean', title: 'Unique Plain-Text Copy', default: true, description: 'Whether each prospect receives unique plain-text copy.' },
+        preSendVerificationIncluded: { type: 'boolean', title: 'Built-In Pre-Send Verification', default: true, description: 'Whether recipient verification runs automatically pre-send.' },
+        requiresMultiMonthLockIn: { type: 'boolean', title: 'Multi-Month Lock-In', default: false, description: 'Whether multi-month or annual commitment is required.' },
       },
     },
   },
@@ -1129,9 +1125,9 @@ export const TOOLS = [
   {
     name: 'check_domain_blacklist',
     description: [
-      'Check one sending domain against 4 public DNSBLs: Spamhaus DBL, SURBL Multi, URIBL Multi, and NordSpam DBL. Use alongside audit_domain_dns for spam-placement diagnosis; use verify_email_address for recipients, check_ip_reputation for sending IPs, and check_draft_links for URLs in drafts.',
-      '- Behavior: queries all 4 zones in parallel via live DNS (~100–500ms, no auth); 1+ listed zone sets verdict to LISTED, while public-resolver rate limits or DNS errors return inconclusive_resolver_limit or lookup_error per zone without false positives (malformed domains return isError).',
-      '- Parameters: domain strips pasted https:// schemes and URL paths, rejects "@" email strings with isError, and checks the exact hostname supplied—pass the actual sending subdomain rather than the corporate root when sending from a subdomain.',
+      'Check one sending domain against 4 public DNSBLs: Spamhaus DBL, SURBL Multi, URIBL Multi, and NordSpam DBL. Use alongside audit_domain_dns for spam diagnosis; use verify_email_address for recipients, check_ip_reputation for sending IPs, and check_draft_links for draft URLs.',
+      '- Behavior: queries all 4 zones in parallel via live DNS in ~100–500ms with no auth and returns checks in fixed 4-zone order; listedCount sums confirmed listed zones where 1+ sets verdict to LISTED, while resolver limits or DNS errors report inconclusive_resolver_limit or lookup_error without false positives.',
+      '- Parameters: domain strips https:// schemes and URL paths, rejects "@" email strings or malformed hostnames with isError, and queries the exact hostname supplied, so pass the actual sending subdomain rather than the corporate root.',
     ].join('\n'),
     annotations: {
       title: 'Check Domain DNSBL Blacklists',
@@ -1146,7 +1142,7 @@ export const TOOLS = [
         domain: {
           type: 'string',
           title: 'Sending Domain',
-          description: 'Bare sending domain to check against public DNSBLs (e.g., "example.com").',
+          description: 'Sending domain hostname to check.',
         },
       },
       required: ['domain'],
@@ -1167,8 +1163,8 @@ export const TOOLS = [
     name: 'plan_warmup_schedule',
     description: [
       'Validate a cold email sending plan and generate a safe 4-week warmup and ramp schedule. Use for DIY mailbox/domain capacity and ramp pacing; use calculate_cold_email_tco for cost comparisons.',
-      '- Validation flags (never throws, no auth): UNSAFE_VOLUME_PER_MAILBOX (>35/day/mailbox), DOMAIN_TOO_NEW (domainAgeDays < 14 with currentDailyEmails > 0), and RAMP_TOO_STEEP (>50% and >50/day jump).',
-      '- Schedule rules: omitting mailboxCount auto-sizes the fleet (30/day/mailbox, 3 mailboxes/domain); when DOMAIN_TOO_NEW triggers, the schedule still enforces 0/day cold volume through Day 14 to let the domain finish warming.',
+      '- Behavior: deterministic <5ms check (no auth, never throws) flagging UNSAFE_VOLUME_PER_MAILBOX (>35/day/mailbox), DOMAIN_TOO_NEW (domainAgeDays < 14 with currentDailyEmails > 0), and RAMP_TOO_STEEP (>50% and >50/day jump) while locking Days 1–14 cold sends to 0/day whenever domainAgeDays < 14.',
+      '- Parameters: targetDailyEmails and currentDailyEmails are fleet-wide daily totals across all mailboxes (not per-mailbox rates, and out-of-range values clamp silently). Setting mailboxCount=0 switches from auditing your fixed fleet to auto-sizing recommendedMailboxes at 30/day/mailbox and 3 mailboxes/domain; domainAgeDays < 14 pairs with currentDailyEmails > 0 to flag premature live sending.',
     ].join('\n'),
     annotations: {
       title: 'Plan Domain Warmup & Volume Schedule',
@@ -1180,10 +1176,10 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        targetDailyEmails: { type: 'number', title: 'Target Daily Cold Emails', minimum: 10, maximum: 50000, default: 300, description: 'Desired daily cold email volume across all mailboxes.' },
-        mailboxCount: { type: 'number', title: 'Available Mailboxes', minimum: 0, maximum: 2000, default: 0, description: 'Current number of sending mailboxes (0 = auto-calculate recommended count).' },
-        domainAgeDays: { type: 'number', title: 'Sending Domain Age (Days)', minimum: 0, maximum: 3650, default: 0, description: 'Age of the secondary sending domain in days (0 = brand-new domain).' },
-        currentDailyEmails: { type: 'number', title: 'Current Daily Emails', minimum: 0, maximum: 50000, default: 0, description: 'Current daily cold volume being sent today (used to check ramp steepness).' },
+        targetDailyEmails: { type: 'number', title: 'Target Daily Cold Emails', minimum: 10, maximum: 50000, default: 300, description: 'Desired total daily cold email volume.' },
+        mailboxCount: { type: 'number', title: 'Available Mailboxes', minimum: 0, maximum: 2000, default: 0, description: 'Sending mailbox count (0 auto-calculates).' },
+        domainAgeDays: { type: 'number', title: 'Sending Domain Age (Days)', minimum: 0, maximum: 3650, default: 0, description: 'Age of the sending domain in days.' },
+        currentDailyEmails: { type: 'number', title: 'Current Daily Emails', minimum: 0, maximum: 50000, default: 0, description: 'Current total daily cold emails sent.' },
       },
       required: ['targetDailyEmails'],
     },
@@ -1208,9 +1204,9 @@ export const TOOLS = [
   {
     name: 'validate_spintax_and_merge_tags',
     description: [
-      'Validate spintax syntax and merge-tag substitution in a raw template before rendering. Pipeline boundary: pre-render template syntax only—pass rendered previews to lint_cold_email for copy scoring or check_template_fingerprinting for batch similarity.',
-      '- Behavior: runs locally in <5ms with no auth or size limit, caps totalPermutations at 1,000,000 and rendered previews at 3, and suppresses previews whenever syntax errors exist.',
-      '- Checks unbalanced braces, empty spintax options, single-brace typos, and tags missing from sampleVariables (e.g., {"first_name":"Sam"}).',
+      'Validate spintax syntax and merge-tag substitution in a raw template before rendering. Pipeline boundary: pre-render template syntax only; pass rendered previews to lint_cold_email for copy scoring or check_template_fingerprinting for batch similarity.',
+      '- Behavior: runs locally in <5ms with no auth or size limit, caps totalPermutations at 1,000,000 and previews at 3, flags unbalanced braces or empty options, and suppresses previews whenever syntax errors exist.',
+      '- Parameters: template parses flat single-brace {a|b} as spintax (nested braces are unsupported and single-brace {var} without "|" warns SINGLE_OPTION_BRACE) while extracting both {{tag}} and [Tag] merge tokens. Pass sampleVariables keys case-sensitively without braces ({"first_name":"Sam"}); omitting sampleVariables skips missing-variable checks, whereas a partial map flags any omitted or blank key.',
     ].join('\n'),
     annotations: {
       title: 'Validate Spintax & Merge Tags',
@@ -1222,8 +1218,8 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        template: { type: 'string', title: 'Email Template', description: 'Raw cold email template containing spintax ({a|b}) and/or merge tags ({{first_name}}).' },
-        sampleVariables: { type: 'object', title: 'Sample Prospect Variables', description: 'Optional key-value map of sample prospect fields to test merge-tag substitution and render previews.' },
+        template: { type: 'string', title: 'Email Template', description: 'Raw cold email template string.' },
+        sampleVariables: { type: 'object', title: 'Sample Prospect Variables', description: 'Optional map of variable names to sample values.' },
       },
       required: ['template'],
     },
@@ -1248,7 +1244,7 @@ export const TOOLS = [
     description: [
       'Verify 1–100 prospect email addresses in one batch to estimate campaign hard-bounce risk (HIGH_BOUNCE_RISK at >=2%). Use instead of looping verify_email_address; use audit_domain_dns for your own sending domain.',
       '- Behavior: runs parallel live MX lookups cached once per unique domain (~0.2–2s latency scaling with unique domain count rather than total emails; no auth, no SMTP sends). Malformed addresses and unreachable/no-MX domains become undeliverable rows in results rather than aborting the batch; empty arrays return isError.',
-      '- Parameters: pass raw uncleaned lists with mixed case or duplicates—inputs are lowercased and deduplicated before DNS lookup, arrays >100 are truncated (reported in truncatedCount), and includeValidDetails=false omits likely_deliverable rows to save tokens.',
+      '- Parameters: pass bare addresses (strip "Name <a@b.com>" wrappers first, as angle brackets score undeliverable); mixed case and duplicates are normalized before MX lookup, lists >100 truncate to 100 (reported in truncatedCount), valid Gmail/role addresses classify as risky, and includeValidDetails=false omits likely_deliverable rows to save tokens.',
     ].join('\n'),
     annotations: { title: 'Verify Bulk Email List', readOnlyHint: true, idempotentHint: true, destructiveHint: false, openWorldHint: true },
     inputSchema: {
@@ -1257,7 +1253,7 @@ export const TOOLS = [
         emails: {
           type: 'array',
           title: 'Recipient Emails',
-          description: 'Array of 1–100 prospect email addresses to verify in bulk (arrays over 100 are truncated).',
+          description: 'Batch of prospect recipient email addresses.',
           items: { type: 'string' },
           minItems: 1,
           maxItems: 100,
@@ -1265,7 +1261,7 @@ export const TOOLS = [
         includeValidDetails: {
           type: 'boolean',
           title: 'Include Valid Rows',
-          description: 'When false (default), results includes only undeliverable and risky rows; set true to return all unique addresses.',
+          description: 'Whether to include likely_deliverable rows in results.',
           default: false,
         },
       },
@@ -1294,7 +1290,7 @@ export const TOOLS = [
     description: [
       'Check a public outbound sending IPv4 address against 4 IP DNSBLs (Spamhaus ZEN, SpamCop, Barracuda BRBL, UCEPROTECT L1) and Forward-Confirmed Reverse DNS (PTR -> A). Use for sending SMTP IPv4s; use check_domain_blacklist for sending domains, check_draft_links for URLs in drafts, and audit_domain_dns for SPF/DKIM/DMARC.',
       '- Behavior: queries all 4 DNSBLs and PTR->A in parallel (~0.2–2s, no auth); 1+ listed zone sets verdict="LISTED", 0 listings with missing/mismatched PTR->A sets "WARN_MISSING_FCRDNS", and resolver rate limits or DNS failures record inconclusive_resolver_limit or lookup_error without false positives.',
-      '- Parameters: ip trims whitespace and requires a literal public IPv4 dotted quad—CIDR suffixes (/24), ports, MX hostnames, IPv6, and private RFC1918/loopback ranges return isError (extract the sending server IP from an email Received header first).',
+      '- Parameters: pass the outbound SMTP egress IPv4 from an email Received header rather than the domain\'s web-hosting A record (e.g., Cloudflare/Vercel); whitespace is trimmed, while CIDR blocks (/24), ports, hostnames, IPv6, and private RFC1918/loopback IPs return isError.',
     ].join('\n'),
     annotations: { title: 'Check Sending IP Reputation', readOnlyHint: true, idempotentHint: true, destructiveHint: false, openWorldHint: true },
     inputSchema: {
@@ -1303,7 +1299,7 @@ export const TOOLS = [
         ip: {
           type: 'string',
           title: 'Sending IPv4 Address',
-          description: 'Public IPv4 address of the outbound mail server (e.g., "203.0.113.10"). Private RFC1918, loopback, and IPv6 addresses are rejected.',
+          description: 'Outbound SMTP server IPv4 address (e.g., "203.0.113.10").',
         },
       },
       required: ['ip'],
@@ -1325,10 +1321,9 @@ export const TOOLS = [
   {
     name: 'check_draft_links',
     description: [
-      'Audit all URLs in a cold email draft for shorteners, raw IP links, insecure http://, tracking params, >2 links, and link-domain DNSBL listings. Pipeline boundary: URL & link-domain reputation only—use lint_cold_email for copy scoring, check_domain_blacklist for a sending domain, and check_ip_reputation for sending IPs.',
-      '- Behavior: runs parallel live DNSBL lookups (~0.2–2s, no auth) on up to 10 unique domains when checkDnsbl=true (extras counted in skippedDomains). DNSBL timeouts or resolver limits record lookup_error or inconclusive_resolver_limit per zone without failing the call, and URL-free drafts return CLEAN_NO_LINKS with zero network calls.',
-      '- Verdict: HIGH_RISK on any listed domain, shortener, or raw IP URL; CAUTION on http://, tracking params, or >2 links; otherwise CLEAN.',
-      '- Parameters: draft extracts bare www., http(s)://, and HTML href links (stripping trailing punctuation and preserving subdomains); set checkDnsbl=false during copy edits for <5ms offline checks (skippedDomains = uniqueDomainCount).',
+      'Audit all URLs in a cold email draft for shorteners, raw IP links, insecure http://, tracking params, >2 links, and link-domain DNSBL listings. Use for draft URL reputation; use lint_cold_email for copy scoring, check_domain_blacklist for a sending domain, and check_ip_reputation for sending IPs.',
+      '- Behavior: runs parallel live DNSBL lookups (~0.2–2s, no auth) on up to 10 unique domains when checkDnsbl=true, escalating to HIGH_RISK on listed/shortener/IP links or CAUTION on http/tracking/>2 links; DNSBL errors record lookup_error or inconclusive_resolver_limit without failing, and URL-free drafts return CLEAN_NO_LINKS offline.',
+      '- Parameters: pass rendered plain text or HTML in draft (unexpanded "https://{{domain}}" merge tags corrupt host parsing; bare www., http(s)://, and href targets are extracted with trailing punctuation stripped and subdomains preserved). Toggle checkDnsbl=false for <5ms offline copy-edit checks (sets skippedDomains = uniqueDomainCount) and true before launch.',
     ].join('\n'),
     annotations: { title: 'Check Cold Email Draft Links', readOnlyHint: true, idempotentHint: true, destructiveHint: false, openWorldHint: true },
     inputSchema: {
@@ -1337,12 +1332,12 @@ export const TOOLS = [
         draft: {
           type: 'string',
           title: 'Email Draft',
-          description: 'Plain-text or HTML cold email draft whose embedded http://, https://, or www. links should be audited.',
+          description: 'Rendered cold email draft whose embedded links should be audited.',
         },
         checkDnsbl: {
           type: 'boolean',
           title: 'Run Live DNSBL Checks',
-          description: 'When true (default), queries Spamhaus DBL, SURBL, URIBL, and NordSpam on up to 10 unique link domains; set false for instant offline structural checks only.',
+          description: 'Whether to run live DNSBL queries on extracted link domains.',
           default: true,
         },
       },
@@ -1556,7 +1551,7 @@ export async function handleJsonRpc(msg) {
         capabilities: { tools: {}, prompts: {}, resources: {} },
         serverInfo: {
           name: 'cold-email-lint-mcp',
-          version: '1.13.0',
+          version: '1.14.0',
         },
         instructions:
           'Use cold-email-lint-mcp for end-to-end B2B cold email pre-send deliverability auditing, remediation, capacity planning, and outbound unit-economics analysis. Workflow: (1) audit_domain_dns + check_domain_blacklist + check_ip_reputation on sending domains and IPs, (2) generate_dns_records to fix missing SPF/DMARC and plan_warmup_schedule to size mailboxes and ramp volume safely, (3) verify_email_address (single) or verify_email_list (batches up to 100) on prospect lists, (4) validate_spintax_and_merge_tags on raw templates -> lint_cold_email + check_draft_links -> clean_cold_email_draft -> check_template_fingerprinting on rendered batches, and (5) calculate_cold_email_tco or score_outbound_vendor_rfp for stack comparisons.',
