@@ -107,9 +107,12 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
     },
     { jsonrpc: '2.0', id: 14, method: 'tools/call', params: { name: 'plan_warmup_schedule', arguments: { targetDailyEmails: 300, mailboxCount: 2, domainAgeDays: 5, currentDailyEmails: 50 } } },
     { jsonrpc: '2.0', id: 15, method: 'tools/call', params: { name: 'validate_spintax_and_merge_tags', arguments: { template: '{Hi|Hello} {{first_name}}, {saw|noticed} {{company}} expanded.', sampleVariables: { first_name: 'Sam', company: 'Apex' } } } },
+    { jsonrpc: '2.0', id: 16, method: 'tools/call', params: { name: 'verify_email_list', arguments: { emails: ['info@mailinator.com', 'INFO@mailinator.com', 'not-an-email'] } } },
+    { jsonrpc: '2.0', id: 17, method: 'tools/call', params: { name: 'check_ip_reputation', arguments: { ip: '192.168.1.1' } } },
+    { jsonrpc: '2.0', id: 18, method: 'tools/call', params: { name: 'check_draft_links', arguments: { draft: 'Hi Sam, see https://bit.ly/demo-link and http://example.com?utm_source=cold', checkDnsbl: false } } },
   ]);
 
-  assert.equal(responses.length, 15);
+  assert.equal(responses.length, 18);
   const byId = Object.fromEntries(responses.map((r) => [r.id, r]));
 
   // 1. initialize
@@ -132,6 +135,9 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
     'check_domain_blacklist',
     'plan_warmup_schedule',
     'validate_spintax_and_merge_tags',
+    'verify_email_list',
+    'check_ip_reputation',
+    'check_draft_links',
   ]);
   assert.ok(byId[2].result.tools.every((t) => t.annotations && t.annotations.readOnlyHint === true));
 
@@ -197,4 +203,23 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
   assert.equal(spin.totalPermutations, 4);
   assert.equal(spin.missingVariables.length, 0);
   assert.ok(spin.previews[0].includes('Sam') && spin.previews[0].includes('Apex'));
+
+  // 16. verify_email_list
+  const bulkRes = JSON.parse(byId[16].result.content[0].text);
+  assert.equal(bulkRes.duplicatesRemoved, 1);
+  assert.equal(bulkRes.uniqueChecked, 2);
+  assert.equal(bulkRes.verdict, 'HIGH_BOUNCE_RISK');
+  assert.equal(bulkRes.exceedsTwoPercentCeiling, true);
+
+  // 17. check_ip_reputation (private IP rejected cleanly)
+  assert.equal(byId[17].result.isError, true);
+  const ipErr = JSON.parse(byId[17].result.content[0].text);
+  assert.ok(ipErr.error.includes('Private'));
+
+  // 18. check_draft_links (offline structural check)
+  const linkRes = JSON.parse(byId[18].result.content[0].text);
+  assert.equal(linkRes.verdict, 'HIGH_RISK');
+  assert.equal(linkRes.linkCount, 2);
+  assert.equal(linkRes.uniqueDomainCount, 2);
+  assert.equal(linkRes.skippedDomains, 2);
 });

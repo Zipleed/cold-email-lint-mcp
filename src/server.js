@@ -14,6 +14,12 @@ const FREE_PROVIDERS = new Set([
   'gmail.com', 'googlemail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'live.com',
   'icloud.com', 'aol.com', 'proton.me', 'protonmail.com', 'qq.com', '163.com',
 ]);
+const URL_SHORTENERS = new Set([
+  'bit.ly', 'tinyurl.com', 't.co', 'ow.ly', 'rebrand.ly', 'cutt.ly',
+  'shorturl.at', 'rb.gy', 'is.gd', 'buff.ly', 'goo.gl', 'tiny.cc',
+]);
+const TRACKING_DOMAIN_HINTS = ['hubspotlinks.com', 'sendgrid.net', 'mailchi.mp', 'awstrack.me', 'mandrillapp.com', 'klclick.com'];
+const DNSBL_IGNORE_CODES = new Set(['127.255.255.252', '127.255.255.254', '127.255.255.255', '127.0.0.1']);
 
 export function generateDnsRecords({
   domain = '',
@@ -366,6 +372,275 @@ export async function verifyEmailAddress(emailInput) {
     verdict,
     issues,
     note: 'Keep campaign hard bounces strictly below the 2% Hard Bounce Threshold (https://zipleed.com/glossary/hard-bounce-threshold).',
+  };
+}
+
+export async function verifyEmailList({ emails = [], includeValidDetails = false } = {}) {
+  if (!Array.isArray(emails) || emails.length === 0) {
+    return { error: 'Provide a non-empty "emails" array of 1–100 recipient email addresses.' };
+  }
+  const truncatedCount = Math.max(0, emails.length - 100);
+  const sliced = emails.slice(0, 100);
+
+  const seen = new Set();
+  const uniqueEmails = [];
+  let duplicatesRemoved = 0;
+  for (const raw of sliced) {
+    const normalized = String(raw ?? '').trim().toLowerCase();
+    if (seen.has(normalized)) {
+      duplicatesRemoved++;
+      continue;
+    }
+    seen.add(normalized);
+    uniqueEmails.push(normalized);
+  }
+
+  const parsed = uniqueEmails.map((email) => {
+    const syntaxValid = email.length <= 254 && /^[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(email);
+    if (!syntaxValid) return { email, syntaxValid: false, local: '', domain: '' };
+    const [local, domain] = email.split('@');
+    return { email, syntaxValid: true, local, domain };
+  });
+
+  const uniqueDomains = [...new Set(parsed.filter((p) => p.syntaxValid).map((p) => p.domain))];
+  const mxCache = new Map();
+  await Promise.all(
+    uniqueDomains.map(async (domain) => {
+      try {
+        const mx = await dns.resolveMx(domain);
+        mxCache.set(domain, mx.length > 0);
+      } catch {
+        mxCache.set(domain, false);
+      }
+    }),
+  );
+
+  let validCount = 0;
+  let riskyCount = 0;
+  let undeliverableCount = 0;
+
+  const rows = parsed.map((p) => {
+    if (!p.syntaxValid) {
+      undeliverableCount++;
+      return { email: p.email, verdict: 'undeliverable', issues: ['Invalid email syntax.'] };
+    }
+    const hasMx = mxCache.get(p.domain) === true;
+    const isDisposable = DISPOSABLE_DOMAINS.has(p.domain);
+    const isRoleBased = ROLE_PREFIXES.has(p.local);
+    const isFreeProvider = FREE_PROVIDERS.has(p.domain);
+    const issues = [];
+    if (!hasMx) issues.push(`Domain "${p.domain}" has no valid MX records.`);
+    if (isDisposable) issues.push('Disposable email domain.');
+    if (isRoleBased) issues.push(`Role-based prefix ("${p.local}@").`);
+    if (isFreeProvider) issues.push('Free/personal email provider.');
+
+    const verdict = !hasMx || isDisposable ? 'undeliverable' : isRoleBased || isFreeProvider ? 'risky' : 'likely_deliverable';
+    if (verdict === 'likely_deliverable') validCount++;
+    else if (verdict === 'risky') riskyCount++;
+    else undeliverableCount++;
+
+    return { email: p.email, domain: p.domain, hasMx, isDisposable, isRoleBased, isFreeProvider, verdict, issues };
+  });
+
+  const estimatedHardBouncePct = rows.length ? +((undeliverableCount / rows.length) * 100).toFixed(2) : 0;
+  const exceedsTwoPercentCeiling = estimatedHardBouncePct >= 2;
+  const verdict = exceedsTwoPercentCeiling ? 'HIGH_BOUNCE_RISK' : riskyCount > 0 ? 'CAUTION_RISKY_ADDRESSES' : 'SAFE_TO_SEND';
+
+  return {
+    verdict,
+    inputCount: emails.length,
+    uniqueChecked: rows.length,
+    duplicatesRemoved,
+    truncatedCount,
+    summary: { likely_deliverable: validCount, risky: riskyCount, undeliverable: undeliverableCount },
+    estimatedHardBouncePct,
+    exceedsTwoPercentCeiling,
+    uniqueDomainsQueried: uniqueDomains.length,
+    results: includeValidDetails ? rows : rows.filter((r) => r.verdict !== 'likely_deliverable'),
+    note: exceedsTwoPercentCeiling
+      ? `Estimated hard bounce rate (${estimatedHardBouncePct}%) meets or exceeds the 2% Hard Bounce Threshold (https://zipleed.com/glossary/hard-bounce-threshold). Remove undeliverable addresses before sending.`
+      : 'Estimated hard bounce rate is below the 2% threshold. Strip risky role/free addresses if targeting strict corporate B2B deliverability.',
+  };
+}
+
+export async function checkIpReputation(ipInput) {
+  const ip = String(ipInput || '').trim();
+  const m = ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  const octets = m ? m.slice(1).map(Number) : [];
+  if (!m || octets.some((n) => n < 0 || n > 255)) {
+    return { ip, error: 'Provide a valid public IPv4 address (e.g., "203.0.113.10"). IPv6 and hostnames are not supported.' };
+  }
+  const [a, b] = octets;
+  const isPrivate =
+    a === 10 || a === 127 || a === 0 ||
+    (a === 192 && b === 168) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 169 && b === 254);
+  if (isPrivate) {
+    return { ip, error: 'Private, loopback, or link-local IPv4 addresses are not indexed on public DNSBLs. Provide a public sending IP.' };
+  }
+
+  const reversed = [...octets].reverse().join('.');
+  const zones = [
+    { name: 'Spamhaus ZEN', zone: 'zen.spamhaus.org' },
+    { name: 'SpamCop', zone: 'bl.spamcop.net' },
+    { name: 'Barracuda BRBL', zone: 'b.barracudacentral.org' },
+    { name: 'UCEPROTECT L1', zone: 'dnsbl-1.uceprotect.net' },
+  ];
+
+  const [checks, ptrResult] = await Promise.all([
+    Promise.all(
+      zones.map(async ({ name, zone }) => {
+        try {
+          const ips = await dns.resolve4(`${reversed}.${zone}`);
+          const validListings = ips.filter((r) => r.startsWith('127.') && !DNSBL_IGNORE_CODES.has(r));
+          if (validListings.length > 0) return { list: name, zone, status: 'listed', codes: validListings };
+          return { list: name, zone, status: 'inconclusive_resolver_limit', codes: ips };
+        } catch (err) {
+          if (err && (err.code === 'ENOTFOUND' || err.code === 'ENODATA')) {
+            return { list: name, zone, status: 'clean' };
+          }
+          return { list: name, zone, status: 'lookup_error', error: err?.code || 'UNKNOWN' };
+        }
+      }),
+    ),
+    dns.reverse(ip).catch(() => []),
+  ]);
+
+  let fcrdnsValid = false;
+  if (ptrResult.length > 0) {
+    for (const host of ptrResult.slice(0, 3)) {
+      try {
+        const fwd = await dns.resolve4(host);
+        if (fwd.includes(ip)) {
+          fcrdnsValid = true;
+          break;
+        }
+      } catch {
+        // ignore forward lookup failure
+      }
+    }
+  }
+
+  const listedOn = checks.filter((c) => c.status === 'listed');
+  const verdict = listedOn.length > 0 ? 'LISTED' : !fcrdnsValid ? 'WARN_MISSING_FCRDNS' : 'CLEAN';
+
+  return {
+    ip,
+    verdict,
+    listedCount: listedOn.length,
+    ptrHostnames: ptrResult,
+    fcrdnsValid,
+    checks,
+    note: listedOn.length > 0
+      ? 'This sending IP is listed on one or more public IP DNSBLs. Pause outbound sends from this IP, rotate infrastructure, and request delisting.'
+      : !fcrdnsValid
+        ? 'IP is not listed on checked DNSBLs, but Forward-Confirmed Reverse DNS (PTR -> A) is missing or mismatched—configure PTR to avoid spam-folder filtering.'
+        : 'IP is clean on checked DNSBLs with valid Forward-Confirmed Reverse DNS (FCrDNS).',
+  };
+}
+
+export async function checkDraftLinks({ draft = '', checkDnsbl = true } = {}) {
+  const raw = String(draft || '');
+  const foundUrls = [];
+  const seenUrls = new Set();
+  const urlRe = /(?:https?:\/\/[^\s<>"'`)\]]+|\bwww\.[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[^\s<>"'`)\]]*)?)/gi;
+  for (const match of raw.matchAll(urlRe)) {
+    const cleaned = match[0].replace(/[.,;:!?)>\]'"]+$/, '');
+    if (!cleaned || seenUrls.has(cleaned)) continue;
+    seenUrls.add(cleaned);
+    foundUrls.push(cleaned);
+  }
+
+  if (foundUrls.length === 0) {
+    return {
+      verdict: 'CLEAN_NO_LINKS',
+      linkCount: 0,
+      uniqueDomainCount: 0,
+      skippedDomains: 0,
+      links: [],
+      domainReputation: [],
+      flags: [],
+      note: 'No URLs detected in draft — link-free plain-text cold emails achieve the highest primary inbox placement.',
+    };
+  }
+
+  const flags = [];
+  const links = [];
+  const domainSet = new Set();
+  let hasHighRiskLink = false;
+  let hasCautionLink = false;
+
+  for (const urlStr of foundUrls) {
+    const normalized = /^https?:\/\//i.test(urlStr) ? urlStr : `https://${urlStr}`;
+    let parsed;
+    try {
+      parsed = new URL(normalized);
+    } catch {
+      links.push({ url: urlStr, host: '', issues: ['Malformed URL syntax.'] });
+      hasCautionLink = true;
+      continue;
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const issues = [];
+    const isIpHost = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+    if (isIpHost) {
+      issues.push('Raw IP-address URL triggers aggressive spam filtering.');
+      hasHighRiskLink = true;
+    } else if (host) {
+      domainSet.add(host);
+    }
+    if (URL_SHORTENERS.has(host)) {
+      issues.push(`URL shortener ("${host}") hides destination and is heavily penalized by spam filters.`);
+      hasHighRiskLink = true;
+    }
+    if (parsed.protocol === 'http:') {
+      issues.push('Insecure http:// link (prefer https:// or remove link).');
+      hasCautionLink = true;
+    }
+    if (TRACKING_DOMAIN_HINTS.some((h) => host === h || host.endsWith('.' + h)) || /[?&](?:utm_|trk=|mc_cid=|hsCtaTracking)/i.test(parsed.search)) {
+      issues.push('Click-tracking domain or tracking query parameter detected.');
+      hasCautionLink = true;
+    }
+    links.push({ url: urlStr, host, protocol: parsed.protocol, issues });
+  }
+
+  if (foundUrls.length > 2) {
+    flags.push(`HIGH_LINK_COUNT: Draft contains ${foundUrls.length} URLs; keep cold emails to 0–1 links.`);
+    hasCautionLink = true;
+  }
+
+  const allDomains = [...domainSet];
+  const domainsToCheck = checkDnsbl ? allDomains.slice(0, 10) : [];
+  const skippedDomains = checkDnsbl ? Math.max(0, allDomains.length - 10) : allDomains.length;
+
+  const domainReputation = checkDnsbl
+    ? await Promise.all(
+        domainsToCheck.map(async (domain) => {
+          const bl = await checkDomainBlacklist(domain);
+          if (bl.listedCount > 0) {
+            hasHighRiskLink = true;
+            flags.push(`LISTED_LINK_DOMAIN: "${domain}" is listed on ${bl.listedCount} domain blocklist(s).`);
+          }
+          return { domain, verdict: bl.verdict, listedCount: bl.listedCount, checks: bl.checks };
+        }),
+      )
+    : [];
+
+  const verdict = hasHighRiskLink ? 'HIGH_RISK' : hasCautionLink ? 'CAUTION' : 'CLEAN';
+  return {
+    verdict,
+    linkCount: foundUrls.length,
+    uniqueDomainCount: allDomains.length,
+    skippedDomains,
+    links,
+    domainReputation,
+    flags,
+    note: verdict === 'HIGH_RISK'
+      ? 'Remove listed domains, URL shorteners, or raw IP links before sending; use clean_cold_email_draft or switch to a plain-text CTA.'
+      : verdict === 'CAUTION'
+        ? 'Trim tracking parameters and excess links to improve cold email inbox placement.'
+        : 'All detected link domains are clean on checked blocklists with no shortener or tracking flags.',
   };
 }
 
@@ -856,6 +1131,75 @@ export const TOOLS = [
       required: ['template'],
     },
   },
+  {
+    name: 'verify_email_list',
+    title: 'Verify Bulk Email List',
+    description:
+      'Verify a batch of 1–100 prospect email addresses in one call to estimate campaign hard-bounce risk before sending; use instead of looping verify_email_address for batches, and use audit_domain_dns for your own sending domain. Runs live MX lookups cached once per unique domain (~0.2–3s, no auth, no SMTP sends), deduplicates case-insensitively, truncates lists over 100 entries (reporting truncatedCount), and returns isError on an empty array. Setting includeValidDetails=false (default) omits likely_deliverable rows from results to save tokens on large lists, while true returns every unique address. Returns JSON with verdict (SAFE_TO_SEND, CAUTION_RISKY_ADDRESSES, or HIGH_BOUNCE_RISK when >=2% undeliverable), summary counts, estimatedHardBouncePct, exceedsTwoPercentCeiling, duplicatesRemoved, truncatedCount, and results.',
+    annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false, openWorldHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        emails: {
+          type: 'array',
+          title: 'Recipient Emails',
+          description: 'Array of 1–100 prospect email addresses to verify in bulk (arrays over 100 are truncated).',
+          items: { type: 'string' },
+          minItems: 1,
+          maxItems: 100,
+        },
+        includeValidDetails: {
+          type: 'boolean',
+          title: 'Include Valid Rows',
+          description: 'When false (default), results includes only undeliverable and risky rows; set true to return all unique addresses.',
+          default: false,
+        },
+      },
+      required: ['emails'],
+    },
+  },
+  {
+    name: 'check_ip_reputation',
+    title: 'Check Sending IP Reputation',
+    description:
+      'Check a public outbound sending IPv4 address against 4 major IP DNSBLs (Spamhaus ZEN, SpamCop, Barracuda BRBL, UCEPROTECT L1) and verify Forward-Confirmed Reverse DNS (PTR -> A). Use for sending SMTP IPv4 addresses; use check_domain_blacklist for sending domains, check_draft_links for URLs inside drafts, and audit_domain_dns for SPF/DKIM/DMARC. Runs live DNS queries (~0.2–2s, no auth); resolver rate-limit codes are reported as inconclusive_resolver_limit rather than false-positive listings, and private/loopback/IPv6/hostname inputs return an error. Returns JSON with ip, verdict (CLEAN, WARN_MISSING_FCRDNS, or LISTED), listedCount, ptrHostnames, fcrdnsValid, checks array, and note.',
+    annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false, openWorldHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ip: {
+          type: 'string',
+          title: 'Sending IPv4 Address',
+          description: 'Public IPv4 address of the outbound mail server (e.g., "203.0.113.10"). Private RFC1918, loopback, and IPv6 addresses are rejected.',
+        },
+      },
+      required: ['ip'],
+    },
+  },
+  {
+    name: 'check_draft_links',
+    title: 'Check Cold Email Draft Links',
+    description:
+      'Extract all URLs from a cold email draft, flag shorteners, raw IP links, insecure http://, click-tracking parameters, and excessive links (>2), and check up to 10 unique link domains against public DNSBLs. Use on drafts containing URLs; use lint_cold_email for overall copy scoring, check_domain_blacklist for a single sending domain, and check_ip_reputation for sending IPs. Runs live DNSBL lookups (~0.2–2s, no auth) when checkDnsbl=true (default), skipping domains past the 10-domain cap (reported in skippedDomains), or runs fully offline with zero network calls when checkDnsbl=false; drafts with no URLs immediately return CLEAN_NO_LINKS. Returns JSON with verdict (CLEAN_NO_LINKS, CLEAN, CAUTION, or HIGH_RISK), linkCount, uniqueDomainCount, skippedDomains, links, domainReputation, flags, and note.',
+    annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false, openWorldHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        draft: {
+          type: 'string',
+          title: 'Email Draft',
+          description: 'Plain-text or HTML cold email draft whose embedded http://, https://, or www. links should be audited.',
+        },
+        checkDnsbl: {
+          type: 'boolean',
+          title: 'Run Live DNSBL Checks',
+          description: 'When true (default), queries Spamhaus DBL, SURBL, URIBL, and NordSpam on up to 10 unique link domains; set false for instant offline structural checks only.',
+          default: true,
+        },
+      },
+      required: ['draft'],
+    },
+  },
 ];
 
 export const PROMPTS = [
@@ -1025,6 +1369,30 @@ export async function callTool(name, args = {}) {
     };
   }
 
+  if (name === 'verify_email_list') {
+    const res = await verifyEmailList(args);
+    return {
+      content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
+      isError: Boolean(res.error),
+    };
+  }
+
+  if (name === 'check_ip_reputation') {
+    const res = await checkIpReputation(args.ip);
+    return {
+      content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
+      isError: Boolean(res.error),
+    };
+  }
+
+  if (name === 'check_draft_links') {
+    const res = await checkDraftLinks(args);
+    return {
+      content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
+      isError: false,
+    };
+  }
+
   return {
     content: [{ type: 'text', text: `Unknown tool: ${name}` }],
     isError: true,
@@ -1051,10 +1419,10 @@ export async function handleJsonRpc(msg) {
         capabilities: { tools: {}, prompts: {}, resources: {} },
         serverInfo: {
           name: 'cold-email-lint-mcp',
-          version: '1.9.0',
+          version: '1.10.0',
         },
         instructions:
-          'Use cold-email-lint-mcp for end-to-end B2B cold email pre-send deliverability auditing, remediation, capacity planning, and outbound unit-economics analysis. Workflow: (1) audit_domain_dns + check_domain_blacklist on the sending domain, (2) generate_dns_records to fix missing SPF/DMARC and plan_warmup_schedule to size mailboxes and ramp volume safely, (3) verify_email_address on prospect addresses, (4) validate_spintax_and_merge_tags on raw templates -> lint_cold_email -> clean_cold_email_draft -> check_template_fingerprinting on rendered batches, and (5) calculate_cold_email_tco or score_outbound_vendor_rfp for stack comparisons.',
+          'Use cold-email-lint-mcp for end-to-end B2B cold email pre-send deliverability auditing, remediation, capacity planning, and outbound unit-economics analysis. Workflow: (1) audit_domain_dns + check_domain_blacklist + check_ip_reputation on sending domains and IPs, (2) generate_dns_records to fix missing SPF/DMARC and plan_warmup_schedule to size mailboxes and ramp volume safely, (3) verify_email_address (single) or verify_email_list (batches up to 100) on prospect lists, (4) validate_spintax_and_merge_tags on raw templates -> lint_cold_email + check_draft_links -> clean_cold_email_draft -> check_template_fingerprinting on rendered batches, and (5) calculate_cold_email_tco or score_outbound_vendor_rfp for stack comparisons.',
       },
     };
   }
