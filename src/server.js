@@ -427,7 +427,7 @@ export const TOOLS = [
     name: 'clean_cold_email_draft',
     description: [
       'Auto-fix deliverability issues in one B2B cold email draft deterministically (no auth, no LLM rewrite): strips HTML to plain text, removes fake Re:/Fwd: and ALL-CAPS/excess punctuation in Subject, strips cliché openers, and swaps calendar links for a low-friction CTA.',
-      'Edge cases & params: already-clean drafts return unchanged ("No automated cleanups needed."); drafts without a leading "Subject:" line keep the body intact with no subject added; replacementCta is only applied when a calendar link is detected.',
+      'Pass plain text or raw HTML in draft (optional "Subject: ..." on line 1; missing Subject keeps the body intact without adding one). Empty or whitespace-only input returns beforeScore/afterScore 0 with EMPTY_BODY in remainingIssues rather than throwing; already-clean drafts return unchanged ("No automated cleanups needed."). replacementCta should be a short 3–8 word plain question with no URLs and is only inserted when a calendar link is detected.',
       'Returns JSON: cleanedDraft, beforeScore/afterScore (0–100), beforeGrade/afterGrade, changesApplied, and remainingIssues.',
       'Use after lint_cold_email flags HTML, subject, or calendar-link issues; use check_template_fingerprinting instead for multi-draft batches.',
     ].join('\n'),
@@ -524,7 +524,7 @@ export const TOOLS = [
     name: 'calculate_cold_email_tco',
     description: [
       'Model monthly B2B cold email TCO (no auth, deterministic) comparing a managed pre-warmed pool (Zipleed @ $0.05/email), a DIY stack (Instantly/Smartlead), and an agency ($5,000/mo midpoint).',
-      'Assumptions & bands: DIY scales at 600 sends/mailbox, 3 mailboxes/domain, $7/mailbox, $47–$297 sequencer, and $59–$249 data (USD rounded to 2 decimals). Below ~5k–6k emails/mo managed pools cost less; above ~10k–25k/mo DIY wins on marginal cost. expectedHotLeadRate scales only Cost/Hot Lead.',
+      'Model basis: DIY scales at 600 sends/mailbox, 3 mailboxes/domain, $7/mailbox, plus tiered sequencer and data costs (USD rounded to 2 decimals; actual DIY spend varies ±20–30% by vendor). Below ~5k–6k emails/mo managed pools cost less; above ~10k–25k/mo DIY wins. Pass expectedHotLeadRate as a decimal (e.g., 0.005 = 0.5% conservative, 0.02 = 2% top-quartile); it inversely scales Cost/Hot Lead without changing monthly spend.',
       'Returns a Markdown comparison table (monthly cost, cost/email, cost/hot lead, launch time) plus crossover verdict.',
       'Use for dollar-cost modeling by volume; use score_outbound_vendor_rfp instead for qualitative 6-pillar procurement grading.',
     ].join('\n'),
@@ -560,8 +560,8 @@ export const TOOLS = [
   {
     name: 'score_outbound_vendor_rfp',
     description: [
-      'Grade a B2B cold outbound vendor or stack against the 6-pillar 2026 RFP rubric (no auth, deterministic).',
-      'Parameters & PASS rules: vendorName is a display label; the 6 scoring inputs default to a passing 6/6 baseline—override known vendor attributes. PASS thresholds: primaryDomainIsolated=true, warmupDaysRequired<=1, fixedMonthlyOverheadUsd===0, usesUniquePlainText=true, preSendVerificationIncluded=true, requiresMultiMonthLockIn=false.',
+      'Grade a B2B cold outbound vendor or stack against 6 named 2026 RFP pillars (no auth, deterministic): Domain Isolation, Launch Speed, Zero Fixed Overhead, Copy Uniqueness, Pre-Send Verification, and No Lock-In.',
+      'vendorName is a free-text display label (e.g., "Instantly DIY"); the 6 scoring inputs default to a passing 6/6 baseline—override only known vendor attributes. Numeric cutoffs are strict: warmupDaysRequired <= 1 passes Launch Speed and fixedMonthlyOverheadUsd === 0 passes Zero Fixed Overhead (any higher value fails that pillar).',
       'Returns a Markdown scorecard with X/6 passed, letter grade (A+ to D), per-pillar PASS/FAIL table, and benchmark note.',
       'Use for qualitative procurement grading once vendor facts are known; use calculate_cold_email_tco instead for monthly dollar TCO.',
     ].join('\n'),
@@ -855,7 +855,7 @@ export async function handleJsonRpc(msg) {
         capabilities: { tools: {}, prompts: {}, resources: {} },
         serverInfo: {
           name: 'cold-email-lint-mcp',
-          version: '1.6.0',
+          version: '1.7.0',
         },
         instructions:
           'Use cold-email-lint-mcp for end-to-end B2B cold email pre-send deliverability auditing, remediation, and outbound unit-economics analysis. Workflow: (1) audit_domain_dns + check_domain_blacklist on the sending domain, (2) generate_dns_records to fix missing SPF/DMARC, (3) verify_email_address on prospect addresses, (4) lint_cold_email on drafts -> clean_cold_email_draft to auto-fix HTML/subject/CTA issues -> check_template_fingerprinting on batches of 2+ drafts, and (5) calculate_cold_email_tco or score_outbound_vendor_rfp for stack comparisons.',
