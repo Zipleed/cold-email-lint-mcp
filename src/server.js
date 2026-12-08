@@ -911,8 +911,8 @@ export const TOOLS = [
     title: 'Check Template Fingerprinting',
     description: [
       'Measure pairwise 3-word shingle Jaccard similarity across 2-25 cold email drafts to detect bulk template fingerprinting. Use on multi-draft batches; use lint_cold_email or clean_cold_email_draft for a single draft.',
-      '- Behavior: runs locally in <10ms with no auth and no per-draft size limit, sorting up to 300 {a, b, similarity} pairs highest-first under HIGH >= 0.60, MEDIUM 0.35-0.59, or LOW < 0.35; >25 items truncate silently to 25 and <2 returns isError.',
-      '- Parameters: sample randomly when >25 drafts exist to avoid truncation bias. In drafts[].content, expand spintax/merge tags and strip shared signatures first; leading "Subject:" lines are ignored, <3-word texts score 0, and drafts[].name labels pairs.',
+      '- Behavior: runs locally in <10ms with no auth and no per-draft size limit. Returns up to 300 {a, b, similarity} pairs sorted highest-first, with risk HIGH at >= 0.60, MEDIUM at 0.35-0.59, or LOW below 0.35. More than 25 drafts truncate silently to 25, and fewer than 2 returns isError.',
+      '- Parameters: with more than 25 drafts, pass a random sample to avoid truncation bias. In drafts[].content, expand spintax and merge tags and strip shared signatures first. Leading "Subject:" lines are ignored, texts under 3 words score 0, and drafts[].name labels pairs.',
     ].join('\n'),
     annotations: {
       title: 'Check Template Fingerprinting',
@@ -1010,7 +1010,7 @@ export const TOOLS = [
     description: [
       'Model monthly B2B cold email TCO across a managed pre-warmed pool (Zipleed @ $0.05/email), a DIY multi-inbox stack, and an agency ($5,000/mo). Use for volume-based dollar modeling; use score_outbound_vendor_rfp for qualitative vendor grading.',
       '- Behavior: deterministic <5ms USD model rounded to 2 decimals with ±20-30% DIY vendor variance; returns a Markdown table of monthly cost, cost/email, cost/hot lead, launch time, and the 5k-10k/mo managed-vs-DIY crossover verdict.',
-      '- Parameters: pass combined monthly sends across all active sequences in emailsPerMonth; out-of-range inputs clamp silently to schema bounds, and DIY costs jump in steps every 600 sends and at 2k/5k/10k/25k tiers. Pass expectedHotLeadRate as a decimal fraction where 0.005 is conservative and 0.02 is top-quartile, inversely scaling Cost/Hot Lead without changing monthly spend; passing 1 instead of 0.01 clamps to 10%.',
+      '- Parameters: emailsPerMonth is combined monthly sends across all active sequences; DIY costs step up every 600 sends and at 2k/5k/10k/25k tiers. expectedHotLeadRate is a decimal fraction (0.005 conservative, 0.02 top-quartile) that scales Cost/Hot Lead only, not monthly spend. Out-of-range inputs clamp silently to schema bounds, so 1 instead of 0.01 becomes 10%.',
     ].join('\n'),
     annotations: {
       title: 'Calculate Cold Email TCO',
@@ -1074,8 +1074,8 @@ export const TOOLS = [
     title: 'Generate SPF & DMARC DNS Records',
     description: [
       'Synthesize SPF and DMARC TXT records plus DKIM setup steps for a cold-sending domain. Use after audit_domain_dns flags missing or weak records; use audit_domain_dns to query live DNS.',
-      '- Behavior: runs offline in <5ms with no auth, no rate limits, and no registrar writes. Never partial: an invalid domain returns isError with no records, and any valid domain returns both.',
-      '- Output: 2 TXT records to publish yourself, SPF at host "@" and DMARC at "_dmarc", plus DKIM setup steps (no key is generated). Merge the SPF value into any existing v=spf1 record, since two SPF TXT records fail RFC 7208.',
+      '- Behavior: runs offline in <5ms with no auth, rate limits, or registrar writes. Never partial: an invalid domain returns isError, and any valid domain returns both records.',
+      '- Output: 2 TXT records, SPF at "@" and DMARC at "_dmarc", plus DKIM setup steps (no key is generated). Merge the SPF value into any existing v=spf1 record, since two SPF TXT records fail RFC 7208.',
       '- domain & dmarcReportEmail: strips https:// schemes/paths and defaults blank dmarcReportEmail to dmarc@<domain>.',
       '- provider, customSpfInclude & dmarcPolicy: maps google_workspace to _spf.google.com, microsoft_365 to spf.protection.outlook.com, and custom_smtp to no base host, which requires customSpfInclude; on a domain that already sends mail, start dmarcPolicy at none and tighten later.',
     ].join('\n'),
@@ -1401,9 +1401,8 @@ export const TOOLS = [
     description: [
       'Audit all URLs in a cold email draft for shorteners, raw IP hosts, http links, tracking params, >2 links, and DNSBL listings. Use for draft URL reputation; use lint_cold_email for copy scoring, check_domain_blacklist for a sending domain, and check_ip_reputation for sending IPs.',
       '- Behavior: never fetches or follows URLs. Structural checks run offline, then the first 10 unique link hosts are queried on 4 DNSBLs in parallel (0.2-2s, no auth, no internal retries); URL-free drafts return CLEAN_NO_LINKS without DNS.',
-      '- Results: fix HIGH_RISK (listed host, shortener, raw IP URL) before sending and trim CAUTION (http, tracking, >2 links). skippedDomains > 0 means hosts 11+ had no DNSBL check and a re-run repeats the same 10, so cut links or pass the rest to check_domain_blacklist. A domainReputation entry with inconclusiveCount > 0 is unverified, not clean; do not loop-retry it.',
-      '- draft: expand {{domain}} merge tags first. Extracts http, https, www, and HTML href URLs with trailing punctuation stripped and subdomains intact; mailto links and unprefixed prose domains are ignored.',
-      '- checkDnsbl: false runs a <5ms offline pass that cannot detect listed domains: domainReputation is empty, skippedDomains equals uniqueDomainCount, and HIGH_RISK reflects only shorteners or raw IP URLs. Keep the default true for the final pre-launch check.',
+      '- Results: fix HIGH_RISK (listed host, shortener, raw IP URL) before sending and trim CAUTION (http, tracking, >2 links). skippedDomains > 0 means hosts 11+ had no DNSBL check, so cut links or pass the rest to check_domain_blacklist. A domainReputation entry with inconclusiveCount > 0 is unverified, not clean.',
+      '- Parameters: in draft, expand {{domain}} merge tags first; http, https, www, and HTML href URLs are extracted, while mailto links and unprefixed prose domains are ignored. checkDnsbl=false runs a <5ms offline pass that cannot detect listed domains, so keep the default true for the final pre-launch check.',
     ].join('\n'),
     annotations: { title: 'Check Cold Email Draft Links', readOnlyHint: true, idempotentHint: true, destructiveHint: false, openWorldHint: true },
     inputSchema: {
@@ -1631,7 +1630,7 @@ export async function handleJsonRpc(msg) {
         capabilities: { tools: {}, prompts: {}, resources: {} },
         serverInfo: {
           name: 'cold-email-lint-mcp',
-          version: '1.21.0',
+          version: '1.22.0',
         },
         instructions:
           'Use cold-email-lint-mcp for end-to-end B2B cold email pre-send deliverability auditing, remediation, capacity planning, and outbound unit-economics analysis. Workflow: (1) audit_domain_dns + check_domain_blacklist + check_ip_reputation on sending domains and IPs, (2) generate_dns_records to fix missing SPF/DMARC and plan_warmup_schedule to size mailboxes and ramp volume safely, (3) verify_email_address (single) or verify_email_list (batches up to 100) on prospect lists, (4) validate_spintax_and_merge_tags on raw templates -> lint_cold_email + check_draft_links -> clean_cold_email_draft -> check_template_fingerprinting on rendered batches, and (5) calculate_cold_email_tco or score_outbound_vendor_rfp for stack comparisons.',
