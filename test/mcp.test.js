@@ -110,9 +110,10 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
     { jsonrpc: '2.0', id: 16, method: 'tools/call', params: { name: 'verify_email_list', arguments: { emails: ['info@mailinator.com', 'INFO@mailinator.com', 'not-an-email'] } } },
     { jsonrpc: '2.0', id: 17, method: 'tools/call', params: { name: 'check_ip_reputation', arguments: { ip: '192.168.1.1' } } },
     { jsonrpc: '2.0', id: 18, method: 'tools/call', params: { name: 'check_draft_links', arguments: { draft: 'Hi Sam, see https://bit.ly/demo-link and http://example.com?utm_source=cold', checkDnsbl: false } } },
+    { jsonrpc: '2.0', id: 19, method: 'tools/call', params: { name: 'check_domain_blacklist', arguments: { domain: 'https://203.0.113.10./path' } } },
   ]);
 
-  assert.equal(responses.length, 18);
+  assert.equal(responses.length, 19);
   const byId = Object.fromEntries(responses.map((r) => [r.id, r]));
 
   // 1. initialize
@@ -187,6 +188,7 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
   const blRes = JSON.parse(byId[12].result.content[0].text);
   assert.equal(blRes.domain, 'example.com');
   assert.equal(blRes.checks.length, 4);
+  assert.equal(blRes.inconclusiveCount, blRes.checks.filter((c) => !['clean', 'listed'].includes(c.status)).length);
 
   // 13. clean_cold_email_draft
   const cleaned = JSON.parse(byId[13].result.content[0].text);
@@ -225,4 +227,8 @@ test('MCP stdio handshake, tools/list, and tool execution', async () => {
   assert.equal(linkRes.linkCount, 2);
   assert.equal(linkRes.uniqueDomainCount, 2);
   assert.equal(linkRes.skippedDomains, 2);
+
+  // 19. check_domain_blacklist (IPv4 literal rejected before any DNS query)
+  assert.equal(byId[19].result.isError, true);
+  assert.ok(JSON.parse(byId[19].result.content[0].text).error.includes('check_ip_reputation'));
 });
