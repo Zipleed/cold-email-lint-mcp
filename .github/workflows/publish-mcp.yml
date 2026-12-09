@@ -47,7 +47,8 @@ jobs:
       - name: Authenticate to MCP Registry
         # Proves ownership of zipleed.com for the com.zipleed/* namespace. The matching
         # public key is served at https://zipleed.com/.well-known/mcp-registry-auth.
-        run: ./mcp-publisher login http --domain zipleed.com
+        # mcp-publisher v1.8.1 reads the key only from --private-key, not from the environment.
+        run: ./mcp-publisher login http --domain zipleed.com --private-key "$MCP_PRIVATE_KEY"
         env:
           MCP_PRIVATE_KEY: ${{ secrets.MCP_PRIVATE_KEY }}
 
